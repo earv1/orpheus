@@ -25,6 +25,7 @@ use embassy_futures::block_on;
 use orpheus_apps::services::{AuthEntry, AuthOutcome, Pin, VaultWork, auth_event, other};
 use orpheus_otp::service::{self, Authenticator, Event as AuthEvent};
 use orpheus_otp::{Entry, Storage};
+#[cfg(not(feature = "cappsu"))]
 use orpheus_proto::layout::dual;
 use orpheus_ui::event::{Event, ServiceEvent};
 
@@ -53,30 +54,53 @@ impl Storage for NorVault {
     type Error = nor::Error;
 
     async fn read(&mut self, off: u32, buf: &mut [u8]) -> Result<(), nor::Error> {
-        if off as usize + buf.len() > dual::VAULT_SIZE as usize {
-            return Err(nor::Error::Refused);
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = (off, buf);
+            Err(nor::Error::Refused)
         }
-        nor::read(dual::VAULT + off, buf)
+        #[cfg(not(feature = "cappsu"))]
+        {
+            if off as usize + buf.len() > dual::VAULT_SIZE as usize {
+                return Err(nor::Error::Refused);
+            }
+            nor::read(dual::VAULT + off, buf)
+        }
     }
 
     async fn program(&mut self, off: u32, data: &[u8]) -> Result<(), nor::Error> {
-        if off as usize + data.len() > dual::VAULT_SIZE as usize {
-            return Err(nor::Error::Refused);
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = (off, data);
+            Err(nor::Error::Refused)
         }
-        let mut a = dual::VAULT + off;
-        let mut rest = data;
-        while !rest.is_empty() {
-            // Never cross a 256-byte NOR page.
-            let n = rest.len().min(256 - (a as usize & 0xFF));
-            nor::program_page(a, &rest[..n])?;
-            a += n as u32;
-            rest = &rest[n..];
+        #[cfg(not(feature = "cappsu"))]
+        {
+            if off as usize + data.len() > dual::VAULT_SIZE as usize {
+                return Err(nor::Error::Refused);
+            }
+            let mut a = dual::VAULT + off;
+            let mut rest = data;
+            while !rest.is_empty() {
+                // Never cross a 256-byte NOR page.
+                let n = rest.len().min(256 - (a as usize & 0xFF));
+                nor::program_page(a, &rest[..n])?;
+                a += n as u32;
+                rest = &rest[n..];
+            }
+            Ok(())
         }
-        Ok(())
     }
 
     async fn erase(&mut self) -> Result<(), nor::Error> {
-        nor::erase_sector(dual::VAULT)
+        #[cfg(feature = "cappsu")]
+        {
+            Err(nor::Error::Refused)
+        }
+        #[cfg(not(feature = "cappsu"))]
+        {
+            nor::erase_sector(dual::VAULT)
+        }
     }
 }
 

@@ -107,9 +107,24 @@ impl Keys {
 
 /// Upper bounds (exclusive) of each key band on a ladder, midway between
 /// neighbouring nominal values.
+#[cfg(not(feature = "cappsu"))]
 const LADDER1: [(u16, Key); 4] = [(62, Key::Back), (185, Key::Next), (307, Key::VolUp), (380, Key::VolDown)];
+#[cfg(not(feature = "cappsu"))]
 const LADDER2: [(u16, Key); 5] =
     [(70, Key::Menu), (210, Key::Prev), (350, Key::Down), (491, Key::Ok), (700, Key::Up)];
+
+/// Cappsu single-ladder thresholds on `LRADC6` (`ladder2`, idle ≈ 838).
+/// Extracted from stock `KEY.DRV` (`0x112ab0`: `[54, 134, 242, 347, 434, 550]`).
+/// Button assignments are provisional until interactive `bringup-keys` capture.
+#[cfg(feature = "cappsu")]
+const LADDER2: [(u16, Key); 6] = [
+    (94, Key::Menu),
+    (188, Key::Back),
+    (294, Key::Prev),
+    (390, Key::Next),
+    (492, Key::Ok),
+    (650, Key::VolUp),
+];
 
 /// Earphone-sense window on ladder 1 with no key pressed [code].
 pub const EARPHONE_BAND: core::ops::RangeInclusive<u16> = 385..=591;
@@ -130,6 +145,7 @@ pub struct Sample {
 #[must_use]
 pub fn decode(s: Sample) -> Keys {
     let mut k = Keys::NONE;
+    #[cfg(not(feature = "cappsu"))]
     if let Some(x) = decode_ladder(s.ladder1 & 0x3FF, &LADDER1) {
         k = k.with(x);
     }
@@ -145,7 +161,15 @@ pub fn decode(s: Sample) -> Keys {
 /// Earphones are plugged in (ladder 1 in the sense band, no key).
 #[must_use]
 pub fn earphones_present(s: Sample) -> bool {
-    EARPHONE_BAND.contains(&(s.ladder1 & 0x3FF))
+    #[cfg(feature = "cappsu")]
+    {
+        let _ = s;
+        false
+    }
+    #[cfg(not(feature = "cappsu"))]
+    {
+        EARPHONE_BAND.contains(&(s.ladder1 & 0x3FF))
+    }
 }
 
 /// A change of one key.
@@ -202,6 +226,7 @@ mod tests {
         Sample { ladder1: l1, ladder2: l2, power: false }
     }
 
+    #[cfg(not(feature = "cappsu"))]
     #[test]
     fn nominal_values_decode() {
         let cases = [
@@ -221,6 +246,25 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "cappsu")]
+    #[test]
+    fn nominal_values_decode() {
+        let cases = [
+            (s(742, 838), Keys::NONE),
+            (s(0, 838), Keys::NONE), // ladder1 ignored on Cappsu
+            (s(742, 54), Keys::NONE.with(Key::Menu)),
+            (s(742, 134), Keys::NONE.with(Key::Back)),
+            (s(742, 242), Keys::NONE.with(Key::Prev)),
+            (s(742, 347), Keys::NONE.with(Key::Next)),
+            (s(742, 434), Keys::NONE.with(Key::Ok)),
+            (s(742, 550), Keys::NONE.with(Key::VolUp)),
+        ];
+        for (sample, want) in cases {
+            assert_eq!(decode(sample), want, "{sample:?}");
+        }
+    }
+
+    #[cfg(not(feature = "cappsu"))]
     #[test]
     fn tolerance_of_15_percent_of_spacing() {
         // Nominal ± 15 counts still decodes to the same key.
@@ -234,6 +278,23 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "cappsu")]
+    #[test]
+    fn tolerance_of_15_percent_of_spacing() {
+        for (v, k) in [
+            (54u16, Key::Menu),
+            (134, Key::Back),
+            (242, Key::Prev),
+            (347, Key::Next),
+            (434, Key::Ok),
+            (550, Key::VolUp),
+        ] {
+            assert!(decode(s(742, v - 15)).contains(k), "{v} - 15");
+            assert!(decode(s(742, v + 15)).contains(k), "{v} + 15");
+        }
+    }
+
+    #[cfg(not(feature = "cappsu"))]
     #[test]
     fn earphone_band_is_not_a_key() {
         for v in [385u16, 450, 591] {
@@ -241,6 +302,14 @@ mod tests {
             assert!(earphones_present(s(v, 838)));
         }
         assert!(!earphones_present(s(742, 838)));
+    }
+    #[cfg(feature = "cappsu")]
+    #[test]
+    fn earphone_band_is_not_a_key() {
+        for v in [385u16, 450, 591, 742] {
+            assert!(decode(s(v, 838)).is_empty());
+            assert!(!earphones_present(s(v, 838)));
+        }
     }
 
     #[test]

@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+# Cappsu 72GB ATJ2157 port: single LRADC6 ladder (6 buttons) + PMU power key.
+cappsu = []
+
 [dev-dependencies]
 proptest.workspace = true
 

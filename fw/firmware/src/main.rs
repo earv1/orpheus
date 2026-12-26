@@ -68,14 +68,19 @@ mod usbdev;
 mod vault;
 
 use atj2157_hal::clock::{self, Level};
-use atj2157_hal::{self as hal, executor, log, nor, pac, pager, persist, wdt};
+#[cfg(not(feature = "cappsu"))]
+use atj2157_hal::nor;
+use atj2157_hal::{self as hal, executor, log, pac, pager, persist, wdt};
 use embassy_executor::Spawner;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_time::{Duration, Ticker, Timer};
 use orpheus_power::{gauge, governor};
+#[cfg(not(feature = "cappsu"))]
 use orpheus_proto::layout;
-use orpheus_proto::slot::{LAYOUT_FULL, SlotHeader};
+#[cfg(not(feature = "cappsu"))]
+use orpheus_proto::slot::LAYOUT_FULL;
+use orpheus_proto::slot::SlotHeader;
 use static_cell::StaticCell;
 use yoton_bsp::charger::{self, Charger};
 use yoton_bsp::keys;
@@ -338,6 +343,7 @@ async fn health() {
 /// boot-info word (path 1, slot index in the low byte; it may be a
 /// superseded slot stage 2 started as a fallback, T-6), otherwise (started
 /// from RAM by a test) the first slot holding a valid header.
+#[cfg(not(feature = "cappsu"))]
 #[inline(never)]
 fn find_slot(h: &mut [u8; 128]) -> Option<(u32, SlotHeader)> {
     // SAFETY: persistent boot-info word written by stage 2.
@@ -365,21 +371,54 @@ fn find_slot(h: &mut [u8; 128]) -> Option<(u32, SlotHeader)> {
     None
 }
 
-/// Start the pager from the slot header in NOR. Returns whether paging is
-/// on. Resident (a root in resident.toml).
+/// Start the pager from the slot header in flash (SPI NOR on YM03, parallel
+/// Micron MLC NAND on Cappsu). Returns whether paging is on. Resident.
 #[inline(never)]
 fn start_pager() -> bool {
-    nor::init();
-    let mut h = [0u8; 128];
-    match find_slot(&mut h) {
-        Some((base, hdr)) if hdr.code_pages + hdr.rodata_pages > 0 => {
-            if hdr.layout == LAYOUT_FULL {
-                nor::allow_full_layout();
-            }
-            pager::init(base + hdr.pages_off, hdr.code_pages, hdr.rodata_pages, hdr.rodata_code_pages);
-            true
+    #[cfg(feature = "cappsu")]
+    {
+        // Cappsu NAND slot: 2 MiB-aligned block (updated once free block is chosen).
+        const CAPPSU_SLOT_ROW: u32 = 100 * 256;
+        const CAPPSU_SLOT_ADDR: u32 = CAPPSU_SLOT_ROW * 8192;
+        const SRAM2_SCRATCH: u32 = 0x0020_0000;
+        hal::nand::init();
+        let cfg = hal::nand::Config::CAPPSU_MICRON_8GB;
+        // SAFETY: SRAM2 is unused before `pager::init` and DMA ch0 is idle.
+        if unsafe { hal::nand::read_sector_dma(&cfg, CAPPSU_SLOT_ROW, 0, SRAM2_SCRATCH) }.is_err() {
+            return false;
         }
-        _ => false,
+        let mut h = [0u8; 128];
+        // SAFETY: `SRAM2_SCRATCH` holds the 1 KiB sector just DMA'd above.
+        unsafe {
+            core::ptr::copy_nonoverlapping(SRAM2_SCRATCH as *const u8, h.as_mut_ptr(), 128);
+        }
+        match SlotHeader::from_bytes_or_superseded(&h) {
+            Ok(hdr) if hdr.code_pages + hdr.rodata_pages > 0 => {
+                pager::init(
+                    CAPPSU_SLOT_ADDR + hdr.pages_off,
+                    hdr.code_pages,
+                    hdr.rodata_pages,
+                    hdr.rodata_code_pages,
+                );
+                true
+            }
+            _ => false,
+        }
+    }
+    #[cfg(not(feature = "cappsu"))]
+    {
+        nor::init();
+        let mut h = [0u8; 128];
+        match find_slot(&mut h) {
+            Some((base, hdr)) if hdr.code_pages + hdr.rodata_pages > 0 => {
+                if hdr.layout == LAYOUT_FULL {
+                    nor::allow_full_layout();
+                }
+                pager::init(base + hdr.pages_off, hdr.code_pages, hdr.rodata_pages, hdr.rodata_code_pages);
+                true
+            }
+            _ => false,
+        }
     }
 }
 

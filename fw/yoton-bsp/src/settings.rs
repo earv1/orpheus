@@ -41,26 +41,51 @@ impl orpheus_settings::Nor for NorRegion {
     type Error = nor::Error;
 
     async fn read(&mut self, off: u32, buf: &mut [u8]) -> Result<(), nor::Error> {
-        let a = self.check(off, buf.len() as u32)?;
-        nor::read(a, buf)
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = self.check(off, buf.len() as u32)?;
+            buf.fill(0xFF);
+            Ok(())
+        }
+        #[cfg(not(feature = "cappsu"))]
+        {
+            let a = self.check(off, buf.len() as u32)?;
+            nor::read(a, buf)
+        }
     }
 
     async fn program(&mut self, off: u32, data: &[u8]) -> Result<(), nor::Error> {
-        let mut a = self.check(off, data.len() as u32)?;
-        let mut rest = data;
-        while !rest.is_empty() {
-            // Never cross a 256-byte NOR page.
-            let n = rest.len().min(256 - (a as usize & 0xFF));
-            nor::program_page(a, &rest[..n])?;
-            a += n as u32;
-            rest = &rest[n..];
-            embassy_futures::yield_now().await;
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = self.check(off, data.len() as u32)?;
+            Ok(())
         }
-        Ok(())
+        #[cfg(not(feature = "cappsu"))]
+        {
+            let mut a = self.check(off, data.len() as u32)?;
+            let mut rest = data;
+            while !rest.is_empty() {
+                // Never cross a 256-byte NOR page.
+                let n = rest.len().min(256 - (a as usize & 0xFF));
+                nor::program_page(a, &rest[..n])?;
+                a += n as u32;
+                rest = &rest[n..];
+                embassy_futures::yield_now().await;
+            }
+            Ok(())
+        }
     }
 
     async fn erase(&mut self, sector_off: u32) -> Result<(), nor::Error> {
-        let a = self.check(sector_off, 4096)?;
-        nor::erase_sector(a)
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = self.check(sector_off, 4096)?;
+            Ok(())
+        }
+        #[cfg(not(feature = "cappsu"))]
+        {
+            let a = self.check(sector_off, 4096)?;
+            nor::erase_sector(a)
+        }
     }
 }

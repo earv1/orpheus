@@ -62,13 +62,37 @@ struct Nor;
 impl Flash for Nor {
     type Error = nor::Error;
     fn read(&mut self, addr: u32, buf: &mut [u8]) -> Result<(), nor::Error> {
-        nor::read(addr, buf)
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = (addr, buf);
+            Err(nor::Error::Refused)
+        }
+        #[cfg(not(feature = "cappsu"))]
+        {
+            nor::read(addr, buf)
+        }
     }
     fn erase_sector(&mut self, addr: u32) -> Result<(), nor::Error> {
-        nor::erase_sector(addr)
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = addr;
+            Err(nor::Error::Refused)
+        }
+        #[cfg(not(feature = "cappsu"))]
+        {
+            nor::erase_sector(addr)
+        }
     }
     fn program(&mut self, addr: u32, data: &[u8]) -> Result<(), nor::Error> {
-        nor::program_page(addr, data)
+        #[cfg(feature = "cappsu")]
+        {
+            let _ = (addr, data);
+            Err(nor::Error::Refused)
+        }
+        #[cfg(not(feature = "cappsu"))]
+        {
+            nor::program_page(addr, data)
+        }
     }
 }
 

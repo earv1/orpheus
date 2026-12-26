@@ -17,5 +17,9 @@ embassy-futures = "0.1"
 orpheus-power = { path = "../../crates/orpheus-power" }
 orpheus-input = { path = "../../crates/orpheus-input" }
 
+[features]
+# Cappsu 72GB port: parallel NAND pager, LRADC6-only keys, no SPI NOR.
+cappsu = ["atj2157-hal/nand-pager", "orpheus-input/cappsu"]
+
 [lints]
 workspace = true
