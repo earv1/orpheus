@@ -91,10 +91,15 @@ impl Lcm {
         rmu::RST0.clear_bits(rmu::rst0::LCD);
         crate::delay::spin_us(10);
         rmu::RST0.set_bits(rmu::rst0::LCD);
+        // Wait for the LCD_CLK domain reset synchronizer to release before
+        // writing LCDC_CLK (otherwise the write is dropped and LCDC_CLK stays
+        // at its 0x000F_000F reset value, making DMA blits 16x slower).
+        crate::delay::spin_us(10);
         // Fastest strobe timing (1+1 clocks) as the port runs it [HW].
         LCDC_CLK.write(0);
         EXT_CLK.write(0);
         CTL.write(ctl::EN);
+        LCDC_CLK.write(0);
         for &p in pins.bus {
             gpio::mfp(usize::from(p)).modify(|v| (v & !0x1F) | 2);
         }
