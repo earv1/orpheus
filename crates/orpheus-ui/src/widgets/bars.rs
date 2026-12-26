@@ -30,6 +30,10 @@ pub struct Status {
 /// collide with the clock are left out. A title (clock off) gets at least
 /// half the bar.
 pub fn draw_status_bar(g: &mut Gfx<'_>, s: &Status, title: Option<&str>) {
+    if g.classic {
+        draw_status_bar_classic(g, s, title);
+        return;
+    }
     let (w, h) = g.size();
     g.fill_role(Rect::new(0, 0, w, h), Role::Surface);
     let text = g.c(Role::Text);
@@ -96,6 +100,53 @@ pub fn draw_status_bar(g: &mut Gfx<'_>, s: &Status, title: Option<&str>) {
     }
     if let Some(l) = label {
         g.text_in(5, 11, x - 4 - 5, l, FontId::UiBold, text, Align::Left);
+    }
+}
+
+fn draw_status_bar_classic(g: &mut Gfx<'_>, s: &Status, title: Option<&str>) {
+    let (w, h) = g.size();
+    g.fill_role(Rect::new(0, 0, w, h), Role::Surface);
+    g.fill(Rect::new(0, 0, w, h / 2), g.pal.mix(Role::Surface, Role::Bg, 90));
+    g.hline(0, h - 1, w, g.pal.mix(Role::Surface, Role::TextDim, 140));
+    let text = g.c(Role::Text);
+    let dim = g.c(Role::TextDim);
+    let warn = g.c(Role::Warning);
+    let good = g.c(Role::Good);
+    let left_ic = match s.source {
+        Source::Playing => Some((&icons::PLAY, text)),
+        Source::Paused => Some((&icons::PAUSE, text)),
+        Source::Recording => Some((&icons::RECORD, warn)),
+        _ => None,
+    };
+    if let Some((ic, c)) = left_ic {
+        g.icon(5, (h - i16::from(ic.h)) / 2, ic, c);
+    }
+    let title_box_w = (w - 52).max(0);
+    let title_w = title.map_or(0, |l| g.measure(l, FontId::UiBold).min(title_box_w));
+    let reserved = ((w + title_w) / 2 + 2).max(26);
+    let mut x = w - 4;
+    x -= 20;
+    draw_battery(g, x, 3, s.battery, s.charging);
+    let mut wanted: [Option<(&Icon, u16)>; 2] = [None; 2];
+    if s.charging {
+        wanted[0] = Some((&icons::BOLT, good));
+    }
+    wanted[1] = match s.bt {
+        BtState::Off => None,
+        BtState::On => Some((&icons::BT_ON, dim)),
+        BtState::Connected => Some((&icons::BT_CONNECTED, text)),
+        BtState::Streaming => Some((&icons::BT_STREAMING, text)),
+    };
+    for (ic, c) in wanted.into_iter().flatten() {
+        let nx = x - i16::from(ic.w) - 3;
+        if nx < reserved {
+            break;
+        }
+        x = nx;
+        g.icon(x, (h - i16::from(ic.h)) / 2, ic, c);
+    }
+    if let Some(l) = title {
+        g.text_in(26, 11, title_box_w, l, FontId::UiBold, text, Align::Center);
     }
 }
 
@@ -185,5 +236,38 @@ pub fn draw_mini_player(g: &mut Gfx<'_>, m: &MiniPlayer<'_>, scroll: i16) {
         g.with_clip(Rect::new(MINI_X, 2, avail, h - 2), |g| g.text(MINI_X - scroll, base, m.title, f, text));
     } else {
         g.text_in(MINI_X, base, avail, m.title, f, text, Align::Left);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+    use super::*;
+    use crate::gfx::{DirtySet, FB_PIXELS, STATUS_BAR};
+    use crate::theme::{Accent, Theme};
+
+    #[test]
+    fn classic_status_bar_gloss_hairline_and_play_icon() {
+        let mut fb = std::vec![0u16; FB_PIXELS];
+        let mut dirty = DirtySet::new();
+        let pal = Theme::Classic.palette(Accent::Blue);
+        let status = Status {
+            clock: Some((12, 34)),
+            battery: 80,
+            source: Source::Playing,
+            ..Status::default()
+        };
+        {
+            let mut g = Gfx::new(&mut fb, &mut dirty, pal, None);
+            g.classic = true;
+            g.with_area(STATUS_BAR, |g| draw_status_bar(g, &status, Some("Music")));
+        }
+        // Top-half glossy highlight at (0, 0) differs from lower-half Surface at (0, 8).
+        assert_eq!(fb[0], pal.mix(Role::Surface, Role::Bg, 90));
+        assert_eq!(fb[8 * 128], pal.get(Role::Surface));
+        // Bottom 1 px hairline divider at y = 13.
+        assert_eq!(fb[13 * 128], pal.mix(Role::Surface, Role::TextDim, 140));
+        // Left play icon rendered in Text colour around x=6..10, y=5..7.
+        assert_eq!(fb[6 * 128 + 6], pal.get(Role::Text));
     }
 }
