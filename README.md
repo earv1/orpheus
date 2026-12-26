@@ -1,5 +1,7 @@
 <p align="center"><img src="docs/logo/orpheus-lyre.svg" alt="Orpheus logo: a lyre" width="120"></p>
 
+> **Experimental Fork:** This is an experimental fork of [timschmidt/orpheus](https://github.com/timschmidt/orpheus) by `earv1`, porting Orpheus to the Cappsu / parallel-NAND Actions ATJ2157 music player. Work in progress — things will break and flashing is not yet supported on parallel-NAND targets.
+
 # Orpheus
 
 **Website:** <https://timschmidt.github.io/orpheus/>
