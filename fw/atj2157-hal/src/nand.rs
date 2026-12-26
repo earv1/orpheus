@@ -96,6 +96,14 @@ impl Config {
     }
 }
 
+/// First physical NAND block allowed for erase/program operations.
+/// Blocks `0..502` hold vendor bootloaders (`mbrec`, `brec`), FTL/LFI, and
+/// calibration data and must never be modified.
+pub const SAFE_BLOCK_MIN: u32 = 502;
+/// Last physical NAND block allowed for erase/program operations.
+/// Blocks `3900+` are reserved for bad-block management / end-of-chip margin.
+pub const SAFE_BLOCK_MAX: u32 = 3899;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Timeout,
@@ -103,6 +111,10 @@ pub enum Error {
     EccUncorrectable,
     InvalidSector,
     UnsupportedMode,
+    /// Block index outside `SAFE_BLOCK_MIN..=SAFE_BLOCK_MAX`.
+    Refused,
+    /// NAND status register bit 0 (FAIL) set after erase or program.
+    ProgramFailed,
 }
 
 /// Row address currently latched in the NAND chip's internal page register.
@@ -133,7 +145,7 @@ fn wait_bits(reg: Reg, mask: u32, val: u32, loops: u32) -> bool {
 fn nand_clean() {
     nand_reg(0x00).clear_bits(1);
     nand_reg(0x00).set_bits(1);
-    let _ = wait_bits(nand_reg(0x04), 1 << 31, 0, 2);
+    let _ = wait_bits(nand_reg(0x04), 1 << 31, 0, 100);
 }
 
 struct SavedMfp([u32; 15]);
@@ -255,7 +267,9 @@ pub unsafe fn read_sector_dma(
     nand_reg(0x18).write(row_addr);
     nand_reg(0x14).write(0);
     nand_reg(0x08).modify(|v| (v & !0x70) | (((cfg.row_bytes as u32) - 1) << 4));
-    nand_reg(0x38).set_bits(0x84);
+    // Clear sector count (bits 11:8) and direction/start (bits 1:0), enable
+    // hardware randomizer (bit 7) and BCH ECC (bit 2).
+    nand_reg(0x38).modify(|v| (v & !0xF03) | 0x84);
     nand_reg(0x08).clear_bits(0x303);
 
     if cfg.ecc_bits == 0 {
@@ -282,7 +296,7 @@ pub unsafe fn read_sector_dma(
             nand_reg(0x24).write(0x626C);
         }
         nand_reg(0x38).modify(|v| (v & !2) | 1);
-        if !wait_bits(nand_reg(0x04), 1 << 31, 0, 2) || !wait_bits(nand_reg(0x04), 2, 2, 2) {
+        if !wait_bits(nand_reg(0x04), 1 << 31, 0, 100) || !wait_bits(nand_reg(0x04), 2, 2, 100) {
             CACHED_VALID.store(false, Ordering::Relaxed);
             nand_clean();
             release_pins(saved);
@@ -314,8 +328,8 @@ pub unsafe fn read_sector_dma(
     dma0_reg(0x18).write(rsize);
     dma0_reg(0x04).set_bits(1);
 
-    let nand_ok = wait_bits(nand_reg(0x04), 1 << 31, 0, 2);
-    let dma_ok = wait_bits(dma0_reg(0x04), 1, 0, 2);
+    let nand_ok = wait_bits(nand_reg(0x04), 1 << 31, 0, 100);
+    let dma_ok = wait_bits(dma0_reg(0x04), 1, 0, 100);
 
     let mut result = Ok(());
     if !nand_ok || !dma_ok {
@@ -345,4 +359,194 @@ pub unsafe fn read_sector_dma(
 #[unsafe(link_section = ".text.resident.nand")]
 pub fn invalidate_cache() {
     CACHED_VALID.store(false, Ordering::Relaxed);
+}
+/// Poll NAND Read Status (`0x70`) until bit 6 (Ready) is set.
+///
+/// Mirrors `brec0` (`0x6822..0x68e2`): switches temporarily to PIO mode
+/// (`bsel = 0`, ECC/randomizer/start cleared) and restores `0x0C`, `0x38`, and
+/// `0x00` before returning the 8-bit NAND status byte.
+#[unsafe(link_section = ".text.resident.nand")]
+fn poll_status() -> Result<u8, Error> {
+    let saved_38 = nand_reg(0x38).read();
+    let saved_0c = nand_reg(0x0C).read();
+
+    nand_reg(0x38).clear_bits(0x1F);
+    nand_reg(0x00).clear_bits(0x100);
+    nand_reg(0x0C).write(2);
+
+    let mut status = Err(Error::Timeout);
+    for _ in 0..200_000u32 {
+        nand_reg(0x20).write(0x70);
+        nand_reg(0x24).write(0x61);
+        nand_reg(0x38).modify(|v| (v & !3) | 1);
+        if !wait_bits(nand_reg(0x04), 1 << 31, 0, 2) || !wait_bits(nand_reg(0x04), 0x10, 0x10, 2) {
+            break;
+        }
+        let st = (nand_reg(0x10).read() & 0xFF) as u8;
+        if (st & 0x40) != 0 {
+            status = Ok(st);
+            break;
+        }
+    }
+
+    nand_reg(0x0C).write(saved_0c);
+    nand_reg(0x38).write(saved_38);
+    nand_reg(0x00).set_bits(0x100);
+    status
+}
+
+/// Erase one physical NAND block (`block * cfg.pages_per_block` row address).
+///
+/// Enforces the hard-coded safety guard `SAFE_BLOCK_MIN..=SAFE_BLOCK_MAX`
+/// (`502..=3899`) to protect vendor bootloaders and end-of-chip reserved blocks.
+#[unsafe(link_section = ".text.resident.nand")]
+pub fn erase_block(cfg: &Config, block: u32) -> Result<(), Error> {
+    if !(SAFE_BLOCK_MIN..=SAFE_BLOCK_MAX).contains(&block) {
+        return Err(Error::Refused);
+    }
+    CACHED_VALID.store(false, Ordering::Relaxed);
+
+    let row_addr = block * u32::from(cfg.pages_per_block);
+    let saved = acquire_pins(cfg.cmd_fe);
+
+    // Select CE0 and enable controller.
+    nand_reg(0x00).modify(|v| (v & !0x78) | 0x09);
+    nand_reg(0x08).modify(|v| (v & !0x70) | (((cfg.row_bytes as u32) - 1) << 4));
+    nand_reg(0x18).write(row_addr);
+    // 0x60 (Block Erase Setup) + rowaddr -> 0xD0 (Block Erase Confirm).
+    nand_reg(0x20).write(0x0000_D060);
+    nand_reg(0x24).write(0x0000_6068);
+    nand_reg(0x38).modify(|v| (v & !2) | 1);
+
+    let result = if !wait_bits(nand_reg(0x04), 1 << 31, 0, 20)
+        || !wait_bits(nand_reg(0x04), 2, 2, 200)
+    {
+        Err(Error::Timeout)
+    } else {
+        match poll_status() {
+            Ok(st) if (st & 0x01) == 0 => Ok(()),
+            Ok(_) => Err(Error::ProgramFailed),
+            Err(e) => Err(e),
+        }
+    };
+
+    nand_clean();
+    release_pins(saved);
+    result
+}
+
+/// Program one full NAND page (`cfg.page_size` bytes = 8 KiB on Cappsu) at
+/// `row_addr` from `src_cpu` (SRAM0, SRAM2, or SRAM3) using DMA channel 0,
+/// hardware randomizer (`NAND_REG(0x38)` bit 7), and 24-bit BCH ECC.
+///
+/// Enforces the hard-coded safety guard `SAFE_BLOCK_MIN..=SAFE_BLOCK_MAX`
+/// (`502..=3899`) on `row_addr / cfg.pages_per_block`.
+///
+/// # Safety
+/// - `src_cpu` must point to at least `cfg.page_size` readable, 4-byte-aligned
+///   bytes in SRAM0/2/3 that remain valid for the duration of the DMA transfer.
+/// - DMA channel 0 must be idle.
+/// - No LCD DMA transfer may be in flight on the shared 8080 bus.
+#[unsafe(link_section = ".text.resident.nand")]
+pub unsafe fn program_page_dma(cfg: &Config, row_addr: u32, src_cpu: u32) -> Result<(), Error> {
+    if cfg.read_mode >= 3 {
+        return Err(Error::UnsupportedMode);
+    }
+    let block = row_addr / u32::from(cfg.pages_per_block);
+    if !(SAFE_BLOCK_MIN..=SAFE_BLOCK_MAX).contains(&block) {
+        return Err(Error::Refused);
+    }
+    CACHED_VALID.store(false, Ordering::Relaxed);
+
+    let sectors = cfg.sectors_per_page();
+    let udata_size = cfg.udata_bytes();
+    let saved = acquire_pins(cfg.cmd_fe);
+
+    // Select CE0 and enable controller.
+    nand_reg(0x00).modify(|v| (v & !0x78) | 0x09);
+
+    if cfg.cmd_fe == 0 {
+        nand_reg(0x00).clear_bits(0x3000);
+        nand_reg(0x5C).write(0);
+    } else {
+        nand_reg(0x00).modify(|v| (v & !0x3000) | 0x2000);
+        nand_reg(0x5C).write(0x8401_1085);
+    }
+
+    // OOB user-data words written alongside each ECC sector (0xFF = benign/erased).
+    nand_reg(0x4C).write(0xFFFF_FFFF);
+    nand_reg(0x50).write(0xFFFF_FFFF);
+
+    nand_reg(0x08).modify(|v| (v & !0x70) | (((cfg.row_bytes as u32) - 1) << 4));
+    nand_reg(0x08).clear_bits(0x303);
+    if cfg.ecc_bits > 12 {
+        let mut tmp = ((cfg.ecc_bits as u32) + 7) >> 4;
+        if tmp > 3 {
+            tmp = 3;
+        }
+        nand_reg(0x08).set_bits(tmp | 0x100);
+    }
+    nand_reg(0x0C).write(udata_size << 8);
+
+    // Configure hardware randomizer (bit 7), BCH ECC (bit 2), and multi-sector
+    // count `(sectors - 1) << 8` matching `brec0` (`0x63b4..0x63fe`).
+    let ecc_rand = if cfg.ecc_bits == 0 { 0x80 } else { 0x84 };
+    nand_reg(0x38).modify(|v| (v & !0xF03) | ecc_rand | ((sectors - 1) << 8));
+
+    nand_reg(0x18).write(row_addr);
+    // Low 16 bits = data_col (0), high 16 bits = spare_col (page_size = 8192).
+    nand_reg(0x14).write(u32::from(cfg.page_size) << 16);
+
+    // Page program FSM sequence from `brec0` (`0x63dc..0x63fe`):
+    //   0x80 (Serial Data Input) + col/row
+    //   0x85 / 0x85 (Random Data Input for data & spare/ECC per sector)
+    //   0x10 (Page Program Confirm)
+    nand_reg(0x20).write(0x0000_0080);
+    nand_reg(0x24).write(0x0000_006C);
+    nand_reg(0x28).write(0x0000_8585);
+    nand_reg(0x2C).write(0x0000_7565);
+    nand_reg(0x30).write(0x0000_0010);
+    nand_reg(0x34).write(0x0000_0060);
+
+    // Start FSM in write direction (bit 1 = write, bit 0 = start).
+    nand_reg(0x38).set_bits(0x03);
+
+    // DMA channel 0: SRAM -> NAND FIFO (0xC015_0010, DST_FIXED | dst=0x18 -> 0x9800).
+    dma0_reg(0x00).write(0x9800);
+    dma0_reg(0x08).write(dma::dma_addr(src_cpu));
+    dma0_reg(0x10).write((NAND_BASE + 0x10) as u32);
+    dma0_reg(0x18).write(u32::from(cfg.page_size));
+    dma0_reg(0x04).set_bits(1);
+
+    let dma_ok = wait_bits(dma0_reg(0x04), 1, 0, 20);
+    let nand_ok = wait_bits(nand_reg(0x04), 1 << 31, 0, 20);
+
+    let result = if !dma_ok || !nand_ok {
+        // Reset NAND controller on DMA hang.
+        RMU_MRCR0.clear_bits(0x2);
+        spin_delay(128);
+        RMU_MRCR0.set_bits(0x2);
+        spin_delay(128);
+        nand_reg(0x08).clear_bits(0xF0);
+        nand_reg(0x38).modify(|v| (v & !0xF1F) | 0x9C);
+        nand_reg(0x00).set_bits(0x100);
+        nand_clean();
+        nand_reg(0x00).modify(|v| (v & !0x78) | 0x09);
+        dma0_reg(0x04).clear_bits(1);
+        Err(Error::DmaTimeout)
+    } else if !wait_bits(nand_reg(0x04), 2, 2, 100) {
+        Err(Error::Timeout)
+    } else {
+        match poll_status() {
+            Ok(st) if (st & 0x01) == 0 => Ok(()),
+            Ok(_) => Err(Error::ProgramFailed),
+            Err(e) => Err(e),
+        }
+    };
+
+    // Restore sector count (bits 11:8) and direction/start (bits 1:0) to 0.
+    nand_reg(0x38).clear_bits(0xF03);
+    nand_clean();
+    release_pins(saved);
+    result
 }

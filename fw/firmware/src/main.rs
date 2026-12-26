@@ -379,17 +379,20 @@ fn start_pager() -> bool {
     {
         // Cappsu NAND slot: Block 2048 (row 0x080000, 2 MiB capacity, verified erased).
         const CAPPSU_SLOT_ROW: u32 = 2048 * 256;
-        const SRAM2_SCRATCH: u32 = 0x0020_0000;
         hal::nand::init();
         let cfg = hal::nand::Config::CAPPSU_MICRON_8GB;
-        // SAFETY: SRAM2 is unused before `pager::init` and DMA ch0 is idle.
-        if unsafe { hal::nand::read_sector_dma(&cfg, CAPPSU_SLOT_ROW, 0, SRAM2_SCRATCH) }.is_err() {
+        let mut sec = [0u32; 256];
+        // SAFETY: `sec` is a 4-byte-aligned 1 KiB buffer in SRAM0 (accessible
+        // while `pager::arm_deny()` blocks SRAM2/3) and DMA ch0 is idle.
+        if unsafe { hal::nand::read_sector_dma(&cfg, CAPPSU_SLOT_ROW, 0, sec.as_mut_ptr() as u32) }
+            .is_err()
+        {
             return false;
         }
         let mut h = [0u8; 128];
-        // SAFETY: `SRAM2_SCRATCH` holds the 1 KiB sector just DMA'd above.
+        // SAFETY: `sec` holds the 1 KiB sector just DMA'd above (128 <= 1024).
         unsafe {
-            core::ptr::copy_nonoverlapping(SRAM2_SCRATCH as *const u8, h.as_mut_ptr(), 128);
+            core::ptr::copy_nonoverlapping(sec.as_ptr().cast::<u8>(), h.as_mut_ptr(), 128);
         }
         match SlotHeader::from_bytes_or_superseded(&h) {
             Ok(hdr) if hdr.code_pages + hdr.rodata_pages > 0 && (hdr.pages_off & 0x3FF) == 0 => {

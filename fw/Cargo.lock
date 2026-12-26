@@ -1164,6 +1164,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "payload-nandprog"
+version = "0.1.0"
+dependencies = [
+ "atj2157-hal",
+ "orpheus-proto",
+]
+
+[[package]]
 name = "payload-norprog"
 version = "0.1.0"
 dependencies = [
