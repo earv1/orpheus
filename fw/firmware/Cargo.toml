@@ -64,7 +64,7 @@ speech = ["orpheus-ui/screen-reader", "orpheus-apps/screen-reader", "dep:orpheus
 # the other link).
 books = ["orpheus-apps/books"]
 # Cappsu 72GB port: parallel Micron 8 GB MLC NAND pager, LRADC6-only keys, no SPI NOR.
-cappsu = ["atj2157-hal/nand-pager", "yoton-bsp/cappsu", "orpheus-input/cappsu"]
+cappsu = ["atj2157-hal/nand-pager", "atj2157-hal/cappsu", "yoton-bsp/cappsu", "orpheus-input/cappsu"]
 
 [lints]
 workspace = true

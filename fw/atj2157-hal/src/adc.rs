@@ -112,6 +112,9 @@ impl Input {
     #[must_use]
     pub const fn default_gain(self) -> (u8, u8) {
         match self {
+            #[cfg(feature = "cappsu")]
+            Input::Mic { .. } => (4, 36),
+            #[cfg(not(feature = "cappsu"))]
             Input::Mic { .. } => (adc::VENDOR_PG_MIC as u8, adc::VENDOR_FGAIN_MIC as u8),
             Input::Line => (adc::VENDOR_PG_LINEIN as u8, adc::VENDOR_FGAIN_LINEIN as u8),
             Input::Fm => (adc::VENDOR_PG_FM as u8, adc::VENDOR_FGAIN_LINEIN as u8),

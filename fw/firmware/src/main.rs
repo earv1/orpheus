@@ -377,9 +377,8 @@ fn find_slot(h: &mut [u8; 128]) -> Option<(u32, SlotHeader)> {
 fn start_pager() -> bool {
     #[cfg(feature = "cappsu")]
     {
-        // Cappsu NAND slot: 2 MiB-aligned block (updated once free block is chosen).
-        const CAPPSU_SLOT_ROW: u32 = 100 * 256;
-        const CAPPSU_SLOT_ADDR: u32 = CAPPSU_SLOT_ROW * 8192;
+        // Cappsu NAND slot: Block 2048 (row 0x080000, 2 MiB capacity, verified erased).
+        const CAPPSU_SLOT_ROW: u32 = 2048 * 256;
         const SRAM2_SCRATCH: u32 = 0x0020_0000;
         hal::nand::init();
         let cfg = hal::nand::Config::CAPPSU_MICRON_8GB;
@@ -393,9 +392,11 @@ fn start_pager() -> bool {
             core::ptr::copy_nonoverlapping(SRAM2_SCRATCH as *const u8, h.as_mut_ptr(), 128);
         }
         match SlotHeader::from_bytes_or_superseded(&h) {
-            Ok(hdr) if hdr.code_pages + hdr.rodata_pages > 0 => {
+            Ok(hdr) if hdr.code_pages + hdr.rodata_pages > 0 && (hdr.pages_off & 0x3FF) == 0 => {
+                // Under `nand-pager`, `store` is a 1 KiB sector index (`row * 8 + pages_off / 1024`).
+                let store_sector = CAPPSU_SLOT_ROW * 8 + (hdr.pages_off >> 10);
                 pager::init(
-                    CAPPSU_SLOT_ADDR + hdr.pages_off,
+                    store_sector,
                     hdr.code_pages,
                     hdr.rodata_pages,
                     hdr.rodata_code_pages,

@@ -190,8 +190,8 @@ static NAND_BOUNCE_SCRATCH: NandBounceScratch = NandBounceScratch(UnsafeCell::ne
 
 /// Read one 1 KiB page-store line at `store + offset` into `dst_cpu` (SRAM2/3).
 ///
-/// Under `nand-pager`, `store` is a 1 KiB-aligned byte offset into the Micron
-/// 8 GB MLC NAND (`row = (store + offset) >> 13`, `sector = ((store + offset) >> 10) & 7`).
+/// Under `nand-pager`, `store` is a 1 KiB sector index (`row * 8 + pages_off / 1024`)
+/// so 8 GiB NAND addresses above 4 GiB (e.g. Block 2048 at `row 0x080000`) do not overflow `u32`.
 #[inline(always)]
 unsafe fn read_store_line(store: u32, offset: u32, dst_cpu: u32) -> bool {
     #[cfg(not(feature = "nand-pager"))]
@@ -201,7 +201,7 @@ unsafe fn read_store_line(store: u32, offset: u32, dst_cpu: u32) -> bool {
     }
     #[cfg(feature = "nand-pager")]
     {
-        let abs_sector = (store >> 10).wrapping_add(offset >> 10);
+        let abs_sector = store.wrapping_add(offset >> 10);
         let row = abs_sector >> 3;
         let sec = abs_sector & 7;
         // SAFETY: caller guarantees `dst_cpu` is a 4-byte-aligned 1 KiB SRAM2/3 line and DMA0 is ours.
@@ -225,9 +225,8 @@ unsafe fn read_store_bounce(store: u32, off: u32, fetch: *mut [u16; FETCH_HALFWO
     #[cfg(feature = "nand-pager")]
     {
         let nbytes = 2 * FETCH_HALFWORDS;
-        let abs = store.wrapping_add(off);
-        let sec0 = abs >> 10;
-        let in_sec = (abs & 1023) as usize;
+        let sec0 = store.wrapping_add(off >> 10);
+        let in_sec = (off & 1023) as usize;
         let scratch = NAND_BOUNCE_SCRATCH.0.get() as *mut u8;
         let first = nbytes.min(1024 - in_sec);
         let ok0 = unsafe {

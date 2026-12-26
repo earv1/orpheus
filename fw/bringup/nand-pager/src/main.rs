@@ -55,7 +55,7 @@ async fn run(test_id: u32) {
     // 2. Init parallel NAND and arm the real MPU demand pager over 4 rodata pages
     //    (32 KiB) starting at brec0 (row 0x200).
     nand::init();
-    pager::init(BREC0_ROW * 8192, 0, 4, 0);
+    pager::init(BREC0_ROW * 8, 0, 4, 0);
 
     // 3. Cold read of page 0 (brec0, 8 KiB) through RO_WIN via MemManage faults.
     let crc1 = crc32_va(ro_page_va(0), 8192);

@@ -243,8 +243,14 @@ impl Fw {
     pub fn new() -> Self {
         let presets = ui_presets();
         let radio_text = crate::fm::ui_text();
+        let mut settings = SettingsCache::new();
+        #[cfg(feature = "cappsu")]
+        {
+            settings.set(id::THEME, 5);
+            let _ = settings.take_dirty();
+        }
         Self {
-            settings: SettingsCache::new(),
+            settings,
             volume: 12,
             locked: false,
             pending: heapless_queue::Queue::new(),
@@ -921,6 +927,11 @@ impl SettingsService for Fw {
     }
     fn factory_reset(&mut self) {
         self.settings.reset();
+        #[cfg(feature = "cappsu")]
+        {
+            self.settings.set(id::THEME, 5);
+            let _ = self.settings.take_dirty();
+        }
         self.setting_to_bt(id::BLUETOOTH);
     }
 }

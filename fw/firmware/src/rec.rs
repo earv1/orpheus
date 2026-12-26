@@ -556,8 +556,11 @@ pub async fn stop_for_power_off() {
 
 /// Capture options (developer `rec width`, `rec mic`; not stored): bit 0
 /// 32-bit capture ([`Width::Bits32`]), bit 1 single-ended microphone.
-/// 0 is the vendor's: 16-bit, differential (`RECORD_MIC_INPUT_MODE = 1`
-/// in its `CONFIG.TXT`).
+/// 0 is the YM03 vendor's: 16-bit, differential (`RECORD_MIC_INPUT_MODE = 1`
+/// in its `CONFIG.TXT`); Cappsu uses single-ended (`RECORD_MIC_INPUT_MODE = 0`).
+#[cfg(feature = "cappsu")]
+static OPTS: AtomicU8 = AtomicU8::new(OPT_MIC_SE);
+#[cfg(not(feature = "cappsu"))]
 static OPTS: AtomicU8 = AtomicU8::new(0);
 /// Developer FM front end (`rec fm A D I`, not stored): [`OVR_ON`] |
 /// analogue index A | digital step D << 8 | AUX1 input resistor code I <<
