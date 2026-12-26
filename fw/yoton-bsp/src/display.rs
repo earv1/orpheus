@@ -12,12 +12,55 @@ use crate::pins;
 
 pub const WIDTH: u32 = 128;
 pub const HEIGHT: u32 = 128;
+#[cfg(feature = "cappsu")]
+const X_OFS: u8 = 16; // center 128px inside Cappsu's 160x128 landscape panel
+#[cfg(not(feature = "cappsu"))]
 const X_OFS: u8 = 2;
+
+#[cfg(feature = "cappsu")]
+const Y_OFS: u8 = 0;
+#[cfg(not(feature = "cappsu"))]
 const Y_OFS: u8 = 3;
+
+#[cfg(feature = "cappsu")]
+const LCD_CLK_DIV: u32 = 3; // CK24M / 4 = 6 MHz (matches stock brec0/DRV_LCD.DRV)
+#[cfg(not(feature = "cappsu"))]
+const LCD_CLK_DIV: u32 = 0;
+
+/// Panel initialisation: (command, parameters, delay ms after).
+#[cfg(feature = "cappsu")]
+const INIT: &[(u8, &[u8], u16)] = &[
+    (0x11, &[], 120), // sleep out
+    (0xB1, &[0x05, 0x3A, 0x3A], 0),
+    (0xB2, &[0x05, 0x3A, 0x3A], 0),
+    (0xB3, &[0x05, 0x3A, 0x3A, 0x05, 0x3A, 0x3A], 0),
+    (0xB4, &[0x03], 0),
+    (0xC0, &[0x44, 0x04, 0x04], 0),
+    (0xC1, &[0xC0], 0),
+    (0xC2, &[0x0D, 0x00], 0),
+    (0xC3, &[0x8D, 0x6A], 0),
+    (0xC4, &[0x8D, 0xEE], 0),
+    (0xC5, &[0x15], 0),
+    (
+        0xE0,
+        &[0x1C, 0x27, 0x11, 0x15, 0x25, 0x1E, 0x19, 0x1F, 0x20, 0x20, 0x2A, 0x39, 0x00, 0x1C, 0x00, 0x10],
+        0,
+    ),
+    (
+        0xE1,
+        &[0x10, 0x24, 0x10, 0x17, 0x28, 0x22, 0x1D, 0x22, 0x23, 0x23, 0x2D, 0x3B, 0x00, 0x1F, 0x07, 0x10],
+        0,
+    ),
+    (0x35, &[0x00], 0), // TEON
+    (0x3A, &[0x05], 0), // 16 bit/pixel RGB565
+    (0x36, &[0x68], 0), // MADCTL: MX|MV|BGR (160x128 landscape, matches brec0 mode 0)
+    (0x29, &[], 20),    // display on
+];
 
 /// Panel initialisation: (command, parameters, delay ms after).
 /// VERBATIM(vendor DRV_LCD.DRV panel table, as measured working by the
 /// Rockbox port): frame rate, power and gamma settings of this panel.
+#[cfg(not(feature = "cappsu"))]
 const INIT: &[(u8, &[u8], u16)] = &[
     (0x11, &[], 180), // sleep out
     (0xF0, &[0x11], 0),
@@ -75,8 +118,11 @@ fn delay_ms(ms: u32) {
 impl Display {
     /// Bring up the controller and the panel (blocking: start-up only).
     pub fn new(dma: Channel) -> Self {
-        let lcm =
-            Lcm::new(&Pins { bus: &pins::LCD_BUS, cs: pins::LCD_CS, cs_drive: pins::LCD_CS_DRIVE }, dma, 0);
+        let lcm = Lcm::new(
+            &Pins { bus: &pins::LCD_BUS, cs: pins::LCD_CS, cs_drive: pins::LCD_CS_DRIVE },
+            dma,
+            LCD_CLK_DIV,
+        );
         let rst = Output::new(pins::LCD_RESET, true);
         delay_ms(10);
         rst.set(false);
@@ -88,6 +134,18 @@ impl Display {
             d.lcm.cmd_with(c, p);
             if ms > 0 {
                 delay_ms(u32::from(ms));
+            }
+        }
+        #[cfg(feature = "cappsu")]
+        {
+            // Clear the full 160x128 panel GRAM so brec0's splash image does not
+            // remain in the 16px left/right margins around the 128x128 UI.
+            d.lcm.cmd_with(0x2A, &[0, 0, 0, 159]);
+            d.lcm.cmd_with(0x2B, &[0, 0, 0, 127]);
+            d.lcm.cmd(0x2C);
+            for _ in 0..(160 * 128) {
+                d.lcm.data(0);
+                d.lcm.data(0);
             }
         }
         d.on = true;
@@ -154,6 +212,14 @@ impl Display {
     pub fn read_pixels(&mut self, x: u32, y: u32, out: &mut [u8]) {
         self.lcm.cmd_with(0x2A, &[0, x as u8 + X_OFS, 0, (WIDTH - 1) as u8 + X_OFS]);
         self.lcm.cmd_with(0x2B, &[0, y as u8 + Y_OFS, 0, (HEIGHT - 1) as u8 + Y_OFS]);
+        self.lcm.read_after(0x2E, out);
+    }
+    /// Read back pixels from raw panel coordinates `(x0..=x1, y0..=y1)` with
+    /// RAMRD (0x2E) without applying `X_OFS`/`Y_OFS`. Panel returns a dummy
+    /// byte then 3 bytes (R, G, B, 6 bits each, left aligned) per pixel.
+    pub fn read_pixels_raw(&mut self, x0: u8, y0: u8, x1: u8, y1: u8, out: &mut [u8]) {
+        self.lcm.cmd_with(0x2A, &[0, x0, 0, x1]);
+        self.lcm.cmd_with(0x2B, &[0, y0, 0, y1]);
         self.lcm.read_after(0x2E, out);
     }
 

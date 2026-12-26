@@ -27,6 +27,9 @@ const DEFAULT_COLOR: Reg = Reg::at(BASE + 0x10);
 const DATA: Reg = Reg::at(BASE + 0x14);
 /// Address the DMA writes pixel words to.
 pub const DATA_ADDR: u32 = (BASE + 0x14) as u32;
+/// Transfer status register (`0xC01A_0024`); bit 31 is W1C transfer-done.
+const STATUS: Reg = Reg::at(BASE + 0x24);
+const STATUS_DONE: u32 = 1 << 31;
 
 mod ctl {
     pub const EN: u32 = 1 << 0;
@@ -65,9 +68,11 @@ pub(crate) fn wait_dma_idle() {
         while (ctl.read() & 1) != 0 && guard > 0 {
             guard -= 1;
         }
-        // Let the LCD FIFO drain onto the 8080 bus before remuxing pins.
-        for _ in 0..256 {
-            cortex_m::asm::nop();
+        // Wait for the LCD controller FIFO to finish draining onto the 8080 bus
+        // (do not clear STATUS_DONE; `finish_blit` clears it).
+        let mut fifo_guard = 200_000u32;
+        while (STATUS.read() & STATUS_DONE) == 0 && fifo_guard > 0 {
+            fifo_guard -= 1;
         }
     }
 }
@@ -134,6 +139,7 @@ impl Lcm {
     /// Stream `len` bytes from `src` (word aligned, `len` multiple of 4) to
     /// the panel by DMA. The panel window must be set and RAMWR issued.
     pub async fn blit(&mut self, src: *const u8, len: u32, w: u32, h: u32) {
+        STATUS.set_bits(STATUS_DONE);
         CTL.write(ctl::EN | ctl::RS | ctl::EMDE | ctl::IN_BUS | ctl::RGB565_FORMAT);
         DISP_SIZE.write(((h - 1) << 16) | (w - 1));
         CTL.set_bits(ctl::STARTT);
@@ -144,6 +150,7 @@ impl Lcm {
 
     /// Blocking variant (start-up screens, crash screen).
     pub fn blit_blocking(&mut self, src: *const u8, len: u32, w: u32, h: u32) -> bool {
+        STATUS.set_bits(STATUS_DONE);
         CTL.write(ctl::EN | ctl::RS | ctl::EMDE | ctl::IN_BUS | ctl::RGB565_FORMAT);
         DISP_SIZE.write(((h - 1) << 16) | (w - 1));
         CTL.set_bits(ctl::STARTT);
@@ -154,8 +161,13 @@ impl Lcm {
     }
 
     fn finish_blit(&mut self) {
-        // Let the FIFO drain to the panel before leaving DMA mode.
-        crate::delay::spin_us(4);
+        // Wait for the LCD controller FIFO to finish draining onto the 8080 bus
+        // (vendor DRV_LCD polls bit 31 of `0xC01A_0024` and clears it W1C).
+        let mut guard = 1_000_000u32;
+        while (STATUS.read() & STATUS_DONE) == 0 && guard > 0 {
+            guard -= 1;
+        }
+        STATUS.set_bits(STATUS_DONE);
         CTL.write(ctl::EN);
         let _ = ctl::CESEL;
     }

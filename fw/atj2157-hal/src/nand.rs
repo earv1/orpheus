@@ -148,11 +148,26 @@ fn nand_clean() {
     let _ = wait_bits(nand_reg(0x04), 1 << 31, 0, 100);
 }
 
-struct SavedMfp([u32; 15]);
+struct SavedMfp {
+    mfp: [u32; 15],
+    lcd_cs_was_low: bool,
+}
 
 #[unsafe(link_section = ".text.resident.nand")]
 fn acquire_pins(cmd_fe: u8) -> SavedMfp {
     crate::lcm::wait_dma_idle();
+    // Deselect the LCD panel (CESEL = 1 -> CS high) while NAND owns the
+    // shared 8080 bus (GPIO 0..8, 10..11) so NAND commands/data are not
+    // clocked into the panel controller.
+    let lcd_on = (cmu::CLKEN0.read() & cmu::clken0::LCD) != 0;
+    let lcd_ctl = Reg::at(0xC01A_0000);
+    let lcd_cs_was_low = if lcd_on {
+        let was_low = (lcd_ctl.read() & (1 << 28)) == 0;
+        lcd_ctl.set_bits(1 << 28);
+        was_low
+    } else {
+        false
+    };
     let mut saved = [0u32; 15];
     for (i, &off) in MFP_OFFSETS.iter().enumerate() {
         saved[i] = Reg::at(GPIO_MFP_BASE + off).read();
@@ -175,13 +190,16 @@ fn acquire_pins(cmd_fe: u8) -> SavedMfp {
         Reg::at(GPIO_MFP_BASE + MFP_OFFSETS[14]).write(a0 | 0x200);
     }
 
-    SavedMfp(saved)
+    SavedMfp { mfp: saved, lcd_cs_was_low }
 }
 
 #[unsafe(link_section = ".text.resident.nand")]
 fn release_pins(saved: SavedMfp) {
     for (i, &off) in MFP_OFFSETS.iter().enumerate() {
-        Reg::at(GPIO_MFP_BASE + off).write(saved.0[i]);
+        Reg::at(GPIO_MFP_BASE + off).write(saved.mfp[i]);
+    }
+    if saved.lcd_cs_was_low {
+        Reg::at(0xC01A_0000).clear_bits(1 << 28);
     }
 }
 

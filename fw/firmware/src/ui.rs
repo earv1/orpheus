@@ -520,6 +520,10 @@ impl Ui {
         if hold != 0 && ((atj2157_hal::time::now_us() / 1000) as u32).wrapping_sub(hold) > u32::MAX / 2 {
             return;
         }
+        if GRAM_SHOT_DIRTY.swap(false, core::sync::atomic::Ordering::Relaxed) {
+            // A panel GRAM read-back overwrote `fb` and may disturb panel state.
+            self.shell.invalidate();
+        }
         // A picture job has the frame buffer (`pictures`), or the card task
         // is reading the Authenticator's import file into it (`vault`).
         if !self.screen_on || self.fw.pic_lent.is_some() || self.fw.otp_lent() {
@@ -869,6 +873,12 @@ static STORE_CRC: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32:
 /// `ui screen-off`: the screen goes off without locking the keys (as a
 /// backlight timeout would); the next key wakes it.
 static SCREEN_OFF: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+/// `ui gram-shot [raw|right]`: read back the physical LCD panel's GRAM via
+/// RAMRD (0x2E) into the frame buffer and hold `SHOT_HOLD_UNTIL_MS` so the
+/// host can fetch it over `REQ_FRAME`. 0 = idle, 1 = viewport, 2 = raw x=0,
+/// 3 = raw x=32 (right 128px slice of Cappsu's 160x128 panel).
+static GRAM_SHOT: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+static GRAM_SHOT_DIRTY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 pub(crate) fn session_on() -> bool {
     SESSION.load(core::sync::atomic::Ordering::Relaxed)
@@ -968,6 +978,45 @@ pub fn request_screen_off() {
     SCREEN_OFF.store(true, core::sync::atomic::Ordering::Relaxed);
     crate::audio::reply(|r| {
         r.s(b"screen-off");
+    });
+}
+
+pub fn request_gram_shot(mode: u8) {
+    GRAM_SHOT.store(mode, core::sync::atomic::Ordering::Relaxed);
+    let _ = BATTERY.try_send(());
+    crate::audio::reply(|r| {
+        r.s(b"gram-shot: queued");
+    });
+}
+
+#[inline(never)]
+fn gram_shot_hook(ui: &mut Ui, fb: &mut [u16]) {
+    use core::sync::atomic::Ordering::Relaxed;
+    let mode = GRAM_SHOT.swap(0, Relaxed);
+    if mode == 0 || fb.len() < (display::WIDTH * display::HEIGHT) as usize {
+        return;
+    }
+    let id = ui.disp.read_id();
+    let mut row = [0u8; 1 + 3 * display::WIDTH as usize];
+    for y in 0..display::HEIGHT {
+        match mode {
+            2 => ui.disp.read_pixels_raw(0, y as u8, 127, y as u8, &mut row),
+            3 => ui.disp.read_pixels_raw(32, y as u8, 159, y as u8, &mut row),
+            _ => ui.disp.read_pixels(0, y, &mut row),
+        }
+        let dst = &mut fb[(y * display::WIDTH) as usize..((y + 1) * display::WIDTH) as usize];
+        for (x, px) in dst.iter_mut().enumerate() {
+            let r = u16::from(row[1 + 3 * x] >> 3);
+            let g = u16::from(row[2 + 3 * x] >> 2);
+            let b = u16::from(row[3 + 3 * x] >> 3);
+            *px = (r << 11) | (g << 5) | b;
+        }
+    }
+    GRAM_SHOT_DIRTY.store(true, Relaxed);
+    let until = ((atj2157_hal::time::now_us() / 1000) as u32).wrapping_add(5000);
+    SHOT_HOLD_UNTIL_MS.store(until, Relaxed);
+    crate::audio::reply(|r| {
+        r.s(b"gram-shot ok id=").h(u32::from_be_bytes(id)).s(b" mode=").u(u64::from(mode));
     });
 }
 
@@ -1341,6 +1390,7 @@ pub async fn ui() {
         }
         // VER-12: `settings test-set`, `ui screen-off`.
         soak_hooks(ui);
+        gram_shot_hook(ui, fb);
         // VER-13: rotation, keys when locked, the screen timers, the clock's
         // correction.
         apply_settings(ui);
