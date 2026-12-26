@@ -1,0 +1,16 @@
+[package]
+name = "ker-init-hook"
+description = "Cappsu KER_INIT.BIN 412-byte cold-boot hook (0x108864..0x108A00): loads stage2-nand from Block 2049 to 0x0012_8000 and calls it, falling back cleanly to stock KER_INIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "ker-init-hook"
+path = "src/main.rs"
+test = false
+bench = false
+
+[lints]
+workspace = true
