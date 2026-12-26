@@ -14,8 +14,19 @@
 
 use orpheus_input::{Debouncer, EARPHONE_BAND, Key, Keys, Sample, decode, earphones_present};
 
+#[cfg(not(feature = "cappsu"))]
 const LADDER1: [Key; 4] = [Key::Back, Key::Next, Key::VolUp, Key::VolDown];
+#[cfg(not(feature = "cappsu"))]
 const LADDER2: [Key; 5] = [Key::Menu, Key::Prev, Key::Down, Key::Ok, Key::Up];
+#[cfg(not(feature = "cappsu"))]
+const POWER_KEY: Key = Key::Power;
+
+#[cfg(feature = "cappsu")]
+const LADDER1: [Key; 0] = [];
+#[cfg(feature = "cappsu")]
+const LADDER2: [Key; 5] = [Key::Back, Key::Prev, Key::Next, Key::Up, Key::Down];
+#[cfg(feature = "cappsu")]
+const POWER_KEY: Key = Key::Ok;
 
 /// Input: 5-byte samples (ladder 1 and 2 as little-endian 16-bit words,
 /// power in bit 0 of the fifth byte); bit 1 of the fifth byte repeats the
@@ -43,7 +54,7 @@ pub fn input_samples(data: &[u8]) {
         let keys = decode(sample);
         assert!(keys.iter().filter(|k| LADDER1.contains(k)).count() <= 1);
         assert!(keys.iter().filter(|k| LADDER2.contains(k)).count() <= 1);
-        assert_eq!(keys.contains(Key::Power), sample.power);
+        assert_eq!(keys.contains(POWER_KEY), sample.power);
         assert!(keys.0 >> 10 == 0);
         if earphones_present(sample) {
             assert!(EARPHONE_BAND.contains(&(sample.ladder1 & 0x3FF)));

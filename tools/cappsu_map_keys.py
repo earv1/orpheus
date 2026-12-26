@@ -33,6 +33,9 @@ REQ_PEEK = 0x0A
 # ATJ2157 PMU LRADC6_DATA register (PMU base 0xC0010000 + 0x64), 10-bit value.
 LRADC6_DATA_ADDR = 0xC0010064
 LRADC_MASK = 0x3FF
+# ATJ2157 PMU ONOFF_CTL register (PMU base 0xC0010000 + 0x2C), bit 1 = power key level.
+ONOFF_CTL_ADDR = 0xC001002C
+ONOFF_PRESS_MASK = 1 << 1
 
 # Stock Cappsu KEY.DRV nominal ADC counts on LRADC6.
 STOCK_THRESHOLDS = [54, 134, 242, 347, 434, 550]
@@ -73,6 +76,11 @@ def peek_u32(dev: Any, addr: int, timeout_ms: int = 1000) -> int:
 def read_lradc6(dev: Any) -> int:
     """Return the 10-bit LRADC6 reading (0..=1023)."""
     return peek_u32(dev, LRADC6_DATA_ADDR) & LRADC_MASK
+
+
+def read_power(dev: Any) -> bool:
+    """Return True while the PMU ONOFF/power button (ONOFF_CTL bit 1) is pressed."""
+    return (peek_u32(dev, ONOFF_CTL_ADDR) & ONOFF_PRESS_MASK) != 0
 
 
 def read_info(dev: Any, timeout_ms: int = 1000) -> dict[str, Any] | None:
@@ -178,51 +186,50 @@ def sample_idle(dev: Any, count: int = 20, interval_s: float = 0.02) -> tuple[in
 def capture_button(
     dev: Any,
     idle: int,
-    hold_samples: int = 10,
-    poll_s: float = 0.02,
-    max_spread: int = 20,
-) -> tuple[int, list[int]]:
-    """Wait for press (< idle - 100), collect stable samples, wait for release (> idle - 60)."""
+    hold_samples: int = 3,
+    poll_s: float = 0.01,
+    max_spread: int = 25,
+) -> tuple[int | None, list[int]]:
+    """Wait for press (LRADC6 < idle - 100 or ONOFF_CTL bit 1), collect samples, wait for release."""
     press_thresh = idle - 100
     release_thresh = idle - 60
 
-    print(f"  Waiting for press (LRADC6 < {press_thresh})...", end="", flush=True)
+    print(" waiting for press...", end="", flush=True)
     while True:
         v = read_lradc6(dev)
         if v < press_thresh:
+            first_v = v
             break
+        if read_power(dev):
+            print(" ONOFF/Power (ONOFF_CTL bit 1)!", end="", flush=True)
+            while read_power(dev):
+                time.sleep(poll_s)
+            print(" released.")
+            return None, []
         time.sleep(poll_s)
 
-    # Brief settle window after initial edge.
-    time.sleep(0.05)
+    # Short settle window so quick taps still capture cleanly.
+    time.sleep(0.015)
 
     collected: list[int] = []
     while len(collected) < hold_samples:
         v = read_lradc6(dev)
         if v >= release_thresh:
-            print("\n  Released too early; press and hold a bit longer...", end="", flush=True)
-            collected.clear()
-            while read_lradc6(dev) >= press_thresh:
-                time.sleep(poll_s)
-            time.sleep(0.05)
-            continue
+            if not collected:
+                collected.append(first_v)
+            break
         collected.append(v)
         if len(collected) >= hold_samples:
             window = collected[-hold_samples:]
             if max(window) - min(window) > max_spread:
-                # Keep sliding until we have a stable window.
                 collected = window[1:]
         time.sleep(poll_s)
 
     med = median_int(collected)
-    print(f" captured median={med} (min={min(collected)}, max={max(collected)})")
-    print(f"  Release button (waiting for LRADC6 > {release_thresh})...", end="", flush=True)
-    while True:
-        v = read_lradc6(dev)
-        if v > release_thresh:
-            break
+    print(f" median={med} (n={len(collected)}, {min(collected)}..{max(collected)})", end="", flush=True)
+    while read_lradc6(dev) <= release_thresh:
         time.sleep(poll_s)
-    print(" released.")
+    print(" -> released.")
     return med, collected
 
 
@@ -236,8 +243,13 @@ def prompt_custom_button(default_label: str, default_key: str) -> tuple[str, str
     return label, rust_key
 
 
-def run_interactive(output_path: str, idle_samples: int, hold_samples: int) -> int:
-    """Run the interactive Cappsu LRADC6 capture session."""
+def run_interactive(
+    output_path: str,
+    idle_samples: int,
+    hold_samples: int,
+    prompt_each: bool = False,
+) -> int:
+    """Run the Cappsu LRADC6 capture session (auto-advances by default)."""
     dev = connect_device()
     info = read_info(dev)
     if info:
@@ -256,12 +268,52 @@ def run_interactive(output_path: str, idle_samples: int, hold_samples: int) -> i
         print("WARNING: Idle value is unusually low (< 700). Is a button stuck or LRADC6 unconfigured?")
 
     print(f"Stock KEY.DRV nominal values: {STOCK_THRESHOLDS}")
-    print("\nFor each button: press Enter to capture, 's' to skip, 'r' to rename/change key, 'q' to finish.\n")
+    if prompt_each:
+        print("\nFor each button: press Enter to capture, 's' to skip, 'r' to rename/change key, 'q' to finish.\n")
+    else:
+        print("\nJust tap each button as prompted (no Enter needed; Ctrl-C to finish early).\n")
 
     captured: list[dict[str, Any]] = []
     seen_stock_indices: dict[int, str] = {}
 
-    def handle_one(label: str, rust_key: str) -> bool:
+    def record_capture(label: str, rust_key: str) -> None:
+        med, samples = capture_button(dev, idle=idle, hold_samples=hold_samples)
+        if med is None:
+            print(f"  Recorded '{label}' as PMU ONOFF/Power (not on LRADC6).\n")
+            captured.append(
+                {
+                    "label": label,
+                    "rust_key": "Key::Power",
+                    "source": "onoff_ctl",
+                    "median": None,
+                }
+            )
+            return
+        idx, nearest, delta = match_stock_threshold(med)
+        status = "OK" if abs(delta) <= STOCK_WARN_DELTA else "WARN (>25 counts off)"
+        print(f"  Stock KEY.DRV match: slot #{idx} (nominal {nearest}, delta {delta:+d}) [{status}]")
+        if idx in seen_stock_indices:
+            print(f"  WARNING: slot #{idx} was already matched by '{seen_stock_indices[idx]}'!")
+        else:
+            seen_stock_indices[idx] = label
+        captured.append(
+            {
+                "label": label,
+                "rust_key": rust_key,
+                "median": med,
+                "samples": samples,
+                "stock_index": idx,
+                "nearest_stock": nearest,
+                "stock_delta": delta,
+            }
+        )
+        print()
+
+    def handle_one(idx_num: int, total: int, label: str, rust_key: str) -> bool:
+        if not prompt_each:
+            print(f"[{idx_num}/{total}] Press [{label}] ({rust_key}):", end="", flush=True)
+            record_capture(label, rust_key)
+            return True
         while True:
             choice = input(f"Button [{label}] ({rust_key}) — [Enter=capture / s=skip / r=rename / q=finish]: ").strip().lower()
             if choice == "q":
@@ -273,46 +325,33 @@ def run_interactive(output_path: str, idle_samples: int, hold_samples: int) -> i
                 label, rust_key = prompt_custom_button(label, rust_key)
                 continue
             if choice == "":
-                med, samples = capture_button(dev, idle=idle, hold_samples=hold_samples)
-                idx, nearest, delta = match_stock_threshold(med)
-                status = "OK" if abs(delta) <= STOCK_WARN_DELTA else "WARN (>25 counts off)"
-                print(f"  Stock KEY.DRV match: slot #{idx} (nominal {nearest}, delta {delta:+d}) [{status}]")
-                if idx in seen_stock_indices:
-                    print(f"  WARNING: slot #{idx} was already matched by '{seen_stock_indices[idx]}'!")
-                else:
-                    seen_stock_indices[idx] = label
-                captured.append(
-                    {
-                        "label": label,
-                        "rust_key": rust_key,
-                        "median": med,
-                        "samples": samples,
-                        "stock_index": idx,
-                        "nearest_stock": nearest,
-                        "stock_delta": delta,
-                    }
-                )
-                print()
+                record_capture(label, rust_key)
                 return True
             print("  Invalid choice; enter '', 's', 'r', or 'q'.")
 
-    for label, rust_key in DEFAULT_BUTTONS:
-        if not handle_one(label, rust_key):
-            break
+    try:
+        total = len(DEFAULT_BUTTONS)
+        for idx_num, (label, rust_key) in enumerate(DEFAULT_BUTTONS, start=1):
+            if not handle_one(idx_num, total, label, rust_key):
+                break
 
-    while True:
-        more = input("Capture an additional custom button? [y/N]: ").strip().lower()
-        if more != "y":
-            break
-        label, rust_key = prompt_custom_button("Custom", "Key::Menu")
-        if not handle_one(label, rust_key):
-            break
+        if prompt_each:
+            while True:
+                more = input("Capture an additional custom button? [y/N]: ").strip().lower()
+                if more != "y":
+                    break
+                label, rust_key = prompt_custom_button("Custom", "Key::Menu")
+                if not handle_one(len(captured) + 1, len(captured) + 1, label, rust_key):
+                    break
+    except KeyboardInterrupt:
+        print("\nStopped early; saving captured buttons...")
 
-    if not captured:
-        print("No buttons captured; nothing written.")
+    lradc_captured = [e for e in captured if e.get("median") is not None]
+    if not lradc_captured:
+        print("No LRADC6 buttons captured; nothing written.")
         return 1
 
-    bounds = compute_upper_bounds(captured, idle=idle)
+    bounds = compute_upper_bounds(lradc_captured, idle=idle)
     rust_snippet = format_rust_ladder(bounds)
 
     payload = {
@@ -384,8 +423,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--hold-samples",
         type=int,
-        default=10,
-        help="Number of stable held samples per button (default: 10)",
+        default=3,
+        help="Number of stable held samples per button (default: 3)",
+    )
+    parser.add_argument(
+        "--prompt",
+        action="store_true",
+        help="Prompt for Enter/skip/rename before each button instead of auto-advancing.",
     )
     parser.add_argument(
         "--self-test",
@@ -396,8 +440,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.self_test:
         return run_self_test()
-    return run_interactive(args.output, args.idle_samples, args.hold_samples)
-
+    return run_interactive(args.output, args.idle_samples, args.hold_samples, prompt_each=args.prompt)
 
 if __name__ == "__main__":
     sys.exit(main())

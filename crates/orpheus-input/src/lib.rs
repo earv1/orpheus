@@ -114,16 +114,16 @@ const LADDER2: [(u16, Key); 5] =
     [(70, Key::Menu), (210, Key::Prev), (350, Key::Down), (491, Key::Ok), (700, Key::Up)];
 
 /// Cappsu single-ladder thresholds on `LRADC6` (`ladder2`, idle ≈ 838).
-/// Extracted from stock `KEY.DRV` (`0x112ab0`: `[54, 134, 242, 347, 434, 550]`).
-/// Button assignments are provisional until interactive `bringup-keys` capture.
+/// Captured from live hardware via `tools/cappsu_map_keys.py` and matching
+/// stock `KEY.DRV` (`0x112ab0`: upper bounds `[54, 134, 242, 347, 434, 550]`).
+/// Center Play/OK is wired to `ONOFF_CTL` bit 1 (`sample.power` → `Key::Ok`).
 #[cfg(feature = "cappsu")]
-const LADDER2: [(u16, Key); 6] = [
-    (94, Key::Menu),
-    (188, Key::Back),
-    (294, Key::Prev),
-    (390, Key::Next),
-    (492, Key::Ok),
-    (650, Key::VolUp),
+const LADDER2: [(u16, Key); 5] = [
+    (135, Key::Back), // Back/Menu (median 92)
+    (241, Key::Prev), // Prev (median 179)
+    (347, Key::Next), // Next (median 304)
+    (435, Key::Up),   // Up/Vol+ (median 390)
+    (580, Key::Down), // Down/Vol- (median 480)
 ];
 
 /// Earphone-sense window on ladder 1 with no key pressed [code].
@@ -153,7 +153,14 @@ pub fn decode(s: Sample) -> Keys {
         k = k.with(x);
     }
     if s.power {
-        k = k.with(Key::Power);
+        #[cfg(feature = "cappsu")]
+        {
+            k = k.with(Key::Ok);
+        }
+        #[cfg(not(feature = "cappsu"))]
+        {
+            k = k.with(Key::Power);
+        }
     }
     k
 }
@@ -252,12 +259,12 @@ mod tests {
         let cases = [
             (s(742, 838), Keys::NONE),
             (s(0, 838), Keys::NONE), // ladder1 ignored on Cappsu
-            (s(742, 54), Keys::NONE.with(Key::Menu)),
-            (s(742, 134), Keys::NONE.with(Key::Back)),
-            (s(742, 242), Keys::NONE.with(Key::Prev)),
-            (s(742, 347), Keys::NONE.with(Key::Next)),
-            (s(742, 434), Keys::NONE.with(Key::Ok)),
-            (s(742, 550), Keys::NONE.with(Key::VolUp)),
+            (s(742, 92), Keys::NONE.with(Key::Back)),
+            (s(742, 179), Keys::NONE.with(Key::Prev)),
+            (s(742, 304), Keys::NONE.with(Key::Next)),
+            (s(742, 390), Keys::NONE.with(Key::Up)),
+            (s(742, 480), Keys::NONE.with(Key::Down)),
+            (Sample { ladder1: 742, ladder2: 838, power: true }, Keys::NONE.with(Key::Ok)),
         ];
         for (sample, want) in cases {
             assert_eq!(decode(sample), want, "{sample:?}");
@@ -282,12 +289,11 @@ mod tests {
     #[test]
     fn tolerance_of_15_percent_of_spacing() {
         for (v, k) in [
-            (54u16, Key::Menu),
-            (134, Key::Back),
-            (242, Key::Prev),
-            (347, Key::Next),
-            (434, Key::Ok),
-            (550, Key::VolUp),
+            (92u16, Key::Back),
+            (179, Key::Prev),
+            (304, Key::Next),
+            (390, Key::Up),
+            (480, Key::Down),
         ] {
             assert!(decode(s(742, v - 15)).contains(k), "{v} - 15");
             assert!(decode(s(742, v + 15)).contains(k), "{v} + 15");
@@ -314,8 +320,16 @@ mod tests {
 
     #[test]
     fn power_combines() {
-        let k = decode(Sample { ladder1: 742, ladder2: 421, power: true });
-        assert_eq!(k.iter().collect::<Vec<_>>(), [Key::Power, Key::Ok]);
+        #[cfg(not(feature = "cappsu"))]
+        {
+            let k = decode(Sample { ladder1: 742, ladder2: 421, power: true });
+            assert_eq!(k.iter().collect::<Vec<_>>(), [Key::Power, Key::Ok]);
+        }
+        #[cfg(feature = "cappsu")]
+        {
+            let k = decode(Sample { ladder1: 742, ladder2: 390, power: true });
+            assert_eq!(k.iter().collect::<Vec<_>>(), [Key::Ok, Key::Up]);
+        }
     }
 
     #[test]
