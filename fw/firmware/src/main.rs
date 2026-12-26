@@ -26,6 +26,8 @@ mod audio;
 mod bench;
 mod books;
 mod bt;
+#[cfg(feature = "cappsu")]
+mod cappsu_flash;
 mod care;
 mod drain;
 mod drive;

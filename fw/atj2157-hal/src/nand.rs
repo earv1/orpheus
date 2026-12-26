@@ -452,6 +452,9 @@ pub unsafe fn program_page_dma(cfg: &Config, row_addr: u32, src_cpu: u32) -> Res
     if cfg.read_mode >= 3 {
         return Err(Error::UnsupportedMode);
     }
+    if cfg.pages_per_block == 0 {
+        return Err(Error::Refused);
+    }
     let block = row_addr / u32::from(cfg.pages_per_block);
     if !(SAFE_BLOCK_MIN..=SAFE_BLOCK_MAX).contains(&block) {
         return Err(Error::Refused);

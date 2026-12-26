@@ -449,6 +449,14 @@ impl Target for Fw {
     fn update_status(&mut self, buf: &mut [u8]) -> usize {
         crate::update::usb_status(buf)
     }
+    #[cfg(feature = "cappsu")]
+    fn nand_flash(&mut self, op: u16, index: u16, data: &[u8]) -> bool {
+        crate::cappsu_flash::usb_out(op, index, data)
+    }
+    #[cfg(feature = "cappsu")]
+    fn nand_flash_status(&mut self, buf: &mut [u8]) -> usize {
+        crate::cappsu_flash::usb_status(buf)
+    }
     fn test_reply(&mut self, buf: &mut [u8]) -> usize {
         critical_section::with(|cs| {
             let r = crate::audio::REPLY.borrow(cs).borrow();
@@ -585,6 +593,10 @@ fn boot_status_reply() {
 /// polls the supervisor right after it, so the supervisor sees them in the
 /// same poll without a waker of its own.
 fn asked() -> bool {
+    #[cfg(feature = "cappsu")]
+    if crate::cappsu_flash::commit_pending() {
+        return true;
+    }
     REBOOT.load(Ordering::Acquire) != 0xFFFF || crate::update::usb_busy()
 }
 
@@ -607,6 +619,16 @@ pub async fn supervisor() {
         }
         // A firmware update over the channel: read-back and slot switch.
         crate::update::poll();
+        #[cfg(feature = "cappsu")]
+        if crate::cappsu_flash::commit_pending() {
+            // Let the EP0 status stage of OP_COMMIT complete cleanly before
+            // detaching USB and shutting down the demand pager.
+            Timer::after_millis(50).await;
+            usb::set_attached(false);
+            Timer::after_millis(20).await;
+            crate::vault::wipe_secrets();
+            crate::cappsu_flash::execute_commit();
+        }
         let r = REBOOT.swap(0xFFFF, Ordering::AcqRel);
         match r {
             0xFFFF => {}

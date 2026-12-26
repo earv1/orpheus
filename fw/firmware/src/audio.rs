@@ -1222,6 +1222,21 @@ pub unsafe fn usb_buffer() -> &'static mut [u8; USB_BUFFER] {
 /// Bytes of [`usb_buffer`].
 pub const USB_BUFFER: usize = 64 * 1024;
 const _: () = assert!(USB_BUFFER <= RING + EXTENTS_AT);
+
+/// 8 KiB NAND page staging buffer for Cappsu USB firmware flashing
+/// (`#[cfg(feature = "cappsu")]`): borrows the first 8 KiB of `POOL.ring`,
+/// adding zero `.bss`.
+///
+/// # Safety
+/// Call only from the USB task when `!PLAYING` and `!uploading()`, or from the
+/// non-returning resident commit path after interrupts are disabled.
+#[cfg(feature = "cappsu")]
+#[inline(always)]
+pub unsafe fn cappsu_flash_buf() -> &'static mut [u8; 8192] {
+    const _: () = assert!(8192 <= RING);
+    // SAFETY: `POOL` is 8-byte aligned and `RING >= 8192`.
+    unsafe { &mut *((&raw mut POOL.ring).cast::<[u8; 8192]>()) }
+}
 /// USB Drive's extent table (USB-6): the 8 KiB of the arena after the
 /// transfer buffer.
 const EXTENTS_AT: usize = 48 * 1024;

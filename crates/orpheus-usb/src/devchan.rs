@@ -16,8 +16,8 @@
 use embassy_usb::Handler;
 use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestType};
 use orpheus_proto::devchan::{
-    self as dc, Info, REQ_FRAME, REQ_INFO, REQ_KEYS, REQ_LOG, REQ_PEEK, REQ_PROVISION, REQ_PUT, REQ_REBOOT,
-    REQ_STATS, REQ_TEST, REQ_TIME, REQ_UPDATE, WEBUSB_VENDOR_CODE,
+    self as dc, Info, REQ_FRAME, REQ_INFO, REQ_KEYS, REQ_LOG, REQ_NAND_FLASH, REQ_PEEK, REQ_PROVISION, REQ_PUT,
+    REQ_REBOOT, REQ_STATS, REQ_TEST, REQ_TIME, REQ_UPDATE, WEBUSB_VENDOR_CODE,
 };
 
 /// What the firmware provides to the channel.
@@ -76,6 +76,14 @@ pub trait Target {
     fn update_status(&mut self, _buf: &mut [u8]) -> usize {
         0
     }
+    /// NAND_FLASH OUT: Cappsu 2-phase Block 2050 -> 2048 updater.
+    fn nand_flash(&mut self, _op: u16, _index: u16, _data: &[u8]) -> bool {
+        false
+    }
+    /// NAND_FLASH IN: Cappsu updater status into `buf`; bytes written.
+    fn nand_flash_status(&mut self, _buf: &mut [u8]) -> usize {
+        0
+    }
 }
 
 pub struct DevChannel<T: Target> {
@@ -128,6 +136,13 @@ impl<T: Target> Handler for DevChannel<T> {
             }
             REQ_UPDATE => {
                 if self.target.update(req.value, req.index, data) {
+                    OutResponse::Accepted
+                } else {
+                    OutResponse::Rejected
+                }
+            }
+            REQ_NAND_FLASH => {
+                if self.target.nand_flash(req.value, req.index, data) {
                     OutResponse::Accepted
                 } else {
                     OutResponse::Rejected
@@ -206,6 +221,14 @@ impl<T: Target> Handler for DevChannel<T> {
             REQ_UPDATE => {
                 let n = self.target.update_status(&mut buf[..want]);
                 InResponse::Accepted(&buf[..n])
+            }
+            REQ_NAND_FLASH => {
+                let n = self.target.nand_flash_status(&mut buf[..want]);
+                if n == 0 {
+                    InResponse::Rejected
+                } else {
+                    InResponse::Accepted(&buf[..n])
+                }
             }
             REQ_PEEK if self.target.development() => {
                 if self.target.read_mem(addr32(&req), &mut buf[..want]) {

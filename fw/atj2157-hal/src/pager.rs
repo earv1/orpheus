@@ -149,6 +149,13 @@ pub fn init(store: u32, ncode: u32, nro: u32, ro_code: u32) {
     barrier();
 }
 
+/// Disable the MPU (demand-pager faults off). Only for a resident routine
+/// that never returns to paged code (e.g. Cappsu Block 2048 commit + reboot).
+#[unsafe(link_section = ".text.resident.pager")]
+pub fn disable() {
+    w(MPU_CTRL, mpu::CTRL_OFF);
+    barrier();
+}
 /// Statistics of the core (faults, loads, remaps…).
 #[must_use]
 pub fn stats() -> orpheus_pager::Stats {

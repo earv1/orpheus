@@ -32,6 +32,9 @@ pub const REQ_PUT: u8 = 0x0C;
 /// OUT/IN: firmware update through the running firmware (UPD-1; the
 /// sub-operations and the status are `orpheus_update::wire`).
 pub const REQ_UPDATE: u8 = 0x0D;
+/// OUT/IN: Cappsu 2-phase NAND Block 2050 -> Block 2048 firmware updater
+/// (see [`nand_flash`]).
+pub const REQ_NAND_FLASH: u8 = 0x0E;
 
 /// Whether the firmware stops the playing track before it queues the test
 /// command `cmd` for the card task: the card task reads its command queue
@@ -427,6 +430,157 @@ pub mod usb {
     }
 }
 
+/// Cappsu 2-phase NAND firmware updater over [`REQ_NAND_FLASH`] (`0x0E`).
+///
+/// Phase 1 stages the image into Block 2050 (`row 0x080200`) via `OP_BEGIN`
+/// and `OP_WRITE` chunks (≤ 1024 B each, buffered in an 8 KiB page buffer).
+/// Phase 2 (`OP_COMMIT`) verifies Block 2050's IEEE CRC32 with 0 ECC errors,
+/// acknowledges the USB request, and then runs a 100% resident-SRAM routine
+/// with interrupts and demand-pager faults disabled to erase Block 2048,
+/// copy Block 2050 -> Block 2048, verify Block 2048's CRC32 (retrying once),
+/// and trigger a clean WDT reset.
+pub mod nand_flash {
+    pub const OP_BEGIN: u16 = 0;
+    pub const OP_WRITE: u16 = 1;
+    pub const OP_COMMIT: u16 = 2;
+    pub const OP_ABORT: u16 = 3;
+
+    /// Active firmware slot on Cappsu (Block 2048, row `0x080000`, 2 MiB).
+    pub const ACTIVE_BLOCK: u32 = 2048;
+    /// Staging slot on Cappsu (Block 2050, row `0x080200`, 2 MiB).
+    pub const STAGE_BLOCK: u32 = 2050;
+    /// Pages per erase block on Cappsu Micron 8 GB MLC NAND.
+    pub const PAGES_PER_BLOCK: u32 = 256;
+    /// Main data bytes per NAND page.
+    pub const PAGE_SIZE: usize = 8192;
+    /// Maximum image length (one 2 MiB NAND block).
+    pub const MAX_IMAGE_BYTES: u32 = PAGES_PER_BLOCK * PAGE_SIZE as u32;
+    /// Maximum payload bytes per `OP_WRITE` EP0 control transfer.
+    pub const CHUNK_MAX: usize = 1024;
+    /// Payload size of `OP_BEGIN` and `OP_COMMIT` (`total_bytes`, `expected_crc32`).
+    pub const ARGS_LEN: usize = 8;
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[repr(u8)]
+    pub enum State {
+        #[default]
+        Idle = 0,
+        Staging = 1,
+        Staged = 2,
+        Verifying = 3,
+        Committing = 4,
+        Failed = 5,
+    }
+
+    impl State {
+        #[must_use]
+        pub const fn from_code(c: u8) -> Self {
+            match c {
+                1 => Self::Staging,
+                2 => Self::Staged,
+                3 => Self::Verifying,
+                4 => Self::Committing,
+                5 => Self::Failed,
+                _ => Self::Idle,
+            }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[repr(u8)]
+    pub enum Error {
+        #[default]
+        None = 0,
+        Busy = 1,
+        BadArgs = 2,
+        State = 3,
+        Sequence = 4,
+        EraseFailed = 5,
+        ProgramFailed = 6,
+        ReadFailed = 7,
+        EccError = 8,
+        CrcMismatch = 9,
+    }
+
+    impl Error {
+        #[must_use]
+        pub const fn from_code(c: u8) -> Self {
+            match c {
+                1 => Self::Busy,
+                2 => Self::BadArgs,
+                3 => Self::State,
+                4 => Self::Sequence,
+                5 => Self::EraseFailed,
+                6 => Self::ProgramFailed,
+                7 => Self::ReadFailed,
+                8 => Self::EccError,
+                9 => Self::CrcMismatch,
+                _ => Self::None,
+            }
+        }
+    }
+
+    /// Encode `(total_bytes, expected_crc32)` for `OP_BEGIN` / `OP_COMMIT`.
+    #[must_use]
+    pub fn encode_args(total_bytes: u32, expected_crc32: u32) -> [u8; ARGS_LEN] {
+        let mut b = [0u8; ARGS_LEN];
+        b[0..4].copy_from_slice(&total_bytes.to_le_bytes());
+        b[4..8].copy_from_slice(&expected_crc32.to_le_bytes());
+        b
+    }
+
+    /// Decode `(total_bytes, expected_crc32)` from `OP_BEGIN` / `OP_COMMIT`.
+    #[must_use]
+    pub fn decode_args(b: &[u8]) -> Option<(u32, u32)> {
+        if b.len() != ARGS_LEN {
+            return None;
+        }
+        let total = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+        let crc = u32::from_le_bytes([b[4], b[5], b[6], b[7]]);
+        Some((total, crc))
+    }
+
+    /// Status reply for `REQ_NAND_FLASH` IN (16 bytes, little-endian).
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Status {
+        pub state: State,
+        pub error: Error,
+        pub received: u32,
+        pub total_bytes: u32,
+        pub crc32: u32,
+    }
+
+    impl Status {
+        pub const SIZE: usize = 16;
+
+        #[must_use]
+        pub fn to_bytes(&self) -> [u8; Self::SIZE] {
+            let mut b = [0u8; Self::SIZE];
+            b[0] = self.state as u8;
+            b[1] = self.error as u8;
+            b[4..8].copy_from_slice(&self.received.to_le_bytes());
+            b[8..12].copy_from_slice(&self.total_bytes.to_le_bytes());
+            b[12..16].copy_from_slice(&self.crc32.to_le_bytes());
+            b
+        }
+
+        #[must_use]
+        pub fn from_bytes(b: &[u8]) -> Option<Self> {
+            if b.len() < Self::SIZE {
+                return None;
+            }
+            let w = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+            Some(Self {
+                state: State::from_code(b[0]),
+                error: Error::from_code(b[1]),
+                received: w(4),
+                total_bytes: w(8),
+                crc32: w(12),
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -609,5 +763,22 @@ mod tests {
         assert_eq!(c.failed_recoveries, 3);
         assert_eq!(usb::error_name(c.last_error), "overtaken");
         assert_eq!(usb::error_name(200), "?");
+    }
+
+    #[test]
+    fn nand_flash_wire_roundtrip() {
+        use super::nand_flash::{Error, State, Status, decode_args, encode_args};
+        let args = encode_args(1_597_440, 0xDEADBEEF);
+        assert_eq!(decode_args(&args), Some((1_597_440, 0xDEADBEEF)));
+        assert_eq!(decode_args(&args[..7]), None);
+        let st = Status {
+            state: State::Staged,
+            error: Error::None,
+            received: 1_597_440,
+            total_bytes: 1_597_440,
+            crc32: 0xDEADBEEF,
+        };
+        assert_eq!(Status::from_bytes(&st.to_bytes()), Some(st));
+        assert_eq!(Status::from_bytes(&[0; 15]), None);
     }
 }
