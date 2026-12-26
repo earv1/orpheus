@@ -24,6 +24,10 @@ book-fonts = []
 # build; off in the firmware until its speech output exists (no code or
 # RAM there without it).
 screen-reader = []
+# Crisp 1-bit Pixel Operator 16 px UI faces (Regular + Bold, CC0 1.0),
+# replacing DejaVu Sans Condensed 12 px (`ui12`/`ui12b`) to save ~22 KiB of
+# rodata and eliminate anti-aliasing blur on 128 × 128 displays.
+pixel-font = []
 
 [dependencies]
 embedded-graphics-core = "0.4"

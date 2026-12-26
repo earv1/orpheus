@@ -31,3 +31,13 @@ python3 "$here/fontgen.py" --font "$fira/FiraSansCondensed-Regular.otf" --digit-
     --tabular --ranges "$NUM_RANGES" --space 9 --out "$out/num28.yfnt"
 python3 "$here/fontgen.py" --font "$fira/FiraSansCondensed-Medium.otf" --digit-height 16 --bpp 4 \
     --tabular --ranges "$NUM_RANGES" --space 5 --out "$out/num16.yfnt"
+
+# Pixel Operator 16 px (1-bpp crisp bitmap UI faces, feature `pixel-font`).
+PO_RANGES="$UI_RANGES,23F8,25C4,25CF,266A,2713,2715"
+po="${PIXEL_OPERATOR_DIR:-/tmp/cappsu-fonts/extracted/pixel-operator}"
+if [ -f "$po/PixelOperator.ttf" ] && [ -f "$po/PixelOperator-Bold.ttf" ]; then
+    python3 "$here/fontgen.py" --font "$po/PixelOperator.ttf" --size 16 --bpp 1 \
+        --synth-ui --line-height 13 --ranges "$PO_RANGES" --out "$out/ui16_po.yfnt"
+    python3 "$here/fontgen.py" --font "$po/PixelOperator-Bold.ttf" --size 16 --bpp 1 \
+        --synth-ui --line-height 13 --ranges "$BOLD_RANGES" --out "$out/ui16_po_b.yfnt"
+fi

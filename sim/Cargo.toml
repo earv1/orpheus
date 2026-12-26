@@ -10,6 +10,7 @@ publish = false
 [features]
 # A 4x window (X11 via minifb, loaded at run time; builds without X headers).
 window = ["dep:minifb"]
+pixel-font = ["orpheus-ui/pixel-font"]
 
 [dependencies]
 orpheus-ui = { path = "../crates/orpheus-ui", features = ["screen-reader"] }

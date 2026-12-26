@@ -128,6 +128,201 @@ def pack(levels, bpp):
     return bytes(out)
 
 
+# Crisp 1-bit pixel-art UI symbols (9 px cap height, 1 px stroke) used as
+# fallbacks when a pixel font lacks geometric/playback/math glyphs in --ranges.
+# Each entry is (advance, x_bearing, top, rows) where '#' is 1 and '.' is 0.
+SYNTH_UI_GLYPHS = {
+    0x2190: (9, 1, 7, [  # ←
+        "..#....",
+        ".#.....",
+        "#######",
+        ".#.....",
+        "..#....",
+    ]),
+    0x2191: (7, 1, 8, [  # ↑
+        "..#..",
+        ".###.",
+        "#.#.#",
+        "..#..",
+        "..#..",
+        "..#..",
+        "..#..",
+    ]),
+    0x2192: (9, 1, 7, [  # →
+        "....#..",
+        ".....#.",
+        "#######",
+        ".....#.",
+        "....#..",
+    ]),
+    0x2193: (7, 1, 8, [  # ↓
+        "..#..",
+        "..#..",
+        "..#..",
+        "..#..",
+        "#.#.#",
+        ".###.",
+        "..#..",
+    ]),
+    0x2212: (7, 1, 5, [  # −
+        "#####",
+    ]),
+    0x221E: (9, 1, 7, [  # ∞
+        ".#...#.",
+        "#.#.#.#",
+        "#..#..#",
+        "#.#.#.#",
+        ".#...#.",
+    ]),
+    0x2248: (8, 1, 6, [  # ≈
+        ".##..#",
+        "#..##.",
+        ".##..#",
+        "#..##.",
+    ]),
+    0x2260: (7, 1, 8, [  # ≠
+        "...#.",
+        "#####",
+        "..#..",
+        "..#..",
+        "#####",
+        ".#...",
+        ".#...",
+    ]),
+    0x2264: (7, 1, 8, [  # ≤
+        "...##",
+        ".##..",
+        "#....",
+        ".##..",
+        "...##",
+        ".....",
+        "#####",
+    ]),
+    0x2265: (7, 1, 8, [  # ≥
+        "##...",
+        "..##.",
+        "....#",
+        "..##.",
+        "##...",
+        ".....",
+        "#####",
+    ]),
+    0x23F8: (7, 1, 8, [  # ⏸
+        "##.##",
+        "##.##",
+        "##.##",
+        "##.##",
+        "##.##",
+        "##.##",
+        "##.##",
+    ]),
+    0x25B2: (9, 1, 7, [  # ▲
+        "...#...",
+        "..###..",
+        ".#####.",
+        "#######",
+    ]),
+    0x25B4: (7, 1, 6, [  # ▴
+        "..#..",
+        ".###.",
+        "#####",
+    ]),
+    0x25B6: (6, 1, 8, [  # ▶
+        "#...",
+        "##..",
+        "###.",
+        "####",
+        "###.",
+        "##..",
+        "#...",
+    ]),
+    0x25B8: (5, 1, 7, [  # ▸
+        "#..",
+        "##.",
+        "###",
+        "##.",
+        "#..",
+    ]),
+    0x25BC: (9, 1, 7, [  # ▼
+        "#######",
+        ".#####.",
+        "..###..",
+        "...#...",
+    ]),
+    0x25BE: (7, 1, 6, [  # ▾
+        "#####",
+        ".###.",
+        "..#..",
+    ]),
+    0x25C0: (6, 1, 8, [  # ◀
+        "...#",
+        "..##",
+        ".###",
+        "####",
+        ".###",
+        "..##",
+        "...#",
+    ]),
+    0x25C2: (5, 1, 7, [  # ◂
+        "..#",
+        ".##",
+        "###",
+        ".##",
+        "..#",
+    ]),
+    0x25C4: (6, 1, 8, [  # ◄
+        "...#",
+        "..##",
+        ".###",
+        "####",
+        ".###",
+        "..##",
+        "...#",
+    ]),
+    0x25CF: (7, 1, 7, [  # ●
+        ".###.",
+        "#####",
+        "#####",
+        "#####",
+        ".###.",
+    ]),
+    0x266A: (8, 1, 9, [  # ♪
+        "...#..",
+        "...##.",
+        "...#.#",
+        "...#.#",
+        "...#..",
+        ".###..",
+        "####..",
+        ".##...",
+    ]),
+    0x2713: (9, 1, 8, [  # ✓
+        "......#",
+        ".....#.",
+        "....#..",
+        "#..#...",
+        ".##....",
+        "..#....",
+    ]),
+    0x2715: (7, 1, 7, [  # ✕
+        "#...#",
+        ".#.#.",
+        "..#..",
+        ".#.#.",
+        "#...#",
+    ]),
+}
+
+
+def render_synth(spec, bpp):
+    adv, x, top, rows = spec
+    h = len(rows)
+    w = len(rows[0]) if h else 0
+    maxv = (1 << bpp) - 1
+    levels = [maxv if ch == "#" else 0 for row in rows for ch in row]
+    return adv, x, top, w, h, levels
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--font", required=True)
@@ -137,6 +332,12 @@ def main():
     ap.add_argument("--ranges", required=True)
     ap.add_argument("--tabular", action="store_true", help="give digits one common advance")
     ap.add_argument("--space", type=int, help="override the advance of U+0020")
+    ap.add_argument("--line-height", type=int, help="override the suggested line height")
+    ap.add_argument(
+        "--synth-ui",
+        action="store_true",
+        help="synthesise crisp 1-bit UI symbols for code points in --ranges missing from the font",
+    )
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -144,24 +345,32 @@ def main():
     font = ImageFont.truetype(a.font, size)
     mode = "1" if a.bpp == 1 else "L"
     have = cmap_of(a.font)
+    synth = SYNTH_UI_GLYPHS if a.synth_ui else {}
 
-    ranges = []
+    cps_set = set()
     for lo, hi in parse_ranges(a.ranges):
-        cps = [c for c in range(lo, hi + 1) if c in have or c == 0x20]
-        # Split into runs of consecutive code points that the font has.
-        run = []
-        for c in cps:
-            if run and c != run[-1] + 1:
-                ranges.append(run)
-                run = []
-            run.append(c)
-        if run:
+        for c in range(lo, hi + 1):
+            if c in have or c in synth or c == 0x20:
+                cps_set.add(c)
+    # Split sorted code points into runs of consecutive code points (required
+    # by the binary search in `orpheus_ui::font::Font::glyph`).
+    ranges = []
+    run = []
+    for c in sorted(cps_set):
+        if run and c != run[-1] + 1:
             ranges.append(run)
+            run = []
+        run.append(c)
+    if run:
+        ranges.append(run)
 
     glyphs = {}
     for run in ranges:
         for c in run:
-            glyphs[c] = render(font, chr(c), mode, a.bpp)
+            if c in have or c == 0x20:
+                glyphs[c] = render(font, chr(c), mode, a.bpp)
+            else:
+                glyphs[c] = render_synth(synth[c], a.bpp)
 
     if a.tabular:
         digits = [c for c in range(0x30, 0x3A) if c in glyphs]
@@ -179,7 +388,7 @@ def main():
         descent = g[4] - g[2]
     else:
         descent = 0
-    line = ascent + descent + max(1, size // 6)
+    line = a.line_height if a.line_height is not None else ascent + descent + max(1, size // 6)
 
     head = bytearray(b"YFN1")
     head += struct.pack("<BBBBHH", a.bpp, ascent, descent, line, len(ranges), len(glyphs))

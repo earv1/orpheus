@@ -12,6 +12,7 @@ their notices travel with the code.
 | `crates/codecs/mp3/` | MP3 decoder crate (vendored, adapted) | MIT OR Apache-2.0 | `crates/codecs/mp3/LICENSE-MIT`, `LICENSE-APACHE` |
 | `crates/codecs/vorbis/` | Written from the Vorbis I specification; the floor1 inverse-dB table as copied by `lewton` | MIT OR Apache-2.0 (`lewton`) | see the crate's README |
 | `crates/orpheus-ui/fonts/` | DejaVu and Fira glyph data | DejaVu (Bitstream Vera) licence; SIL OFL 1.1 | `LICENSE-DejaVu.txt`, `LICENSE-Fira.txt` |
+| `crates/orpheus-ui/fonts/ui16_po*.yfnt` | Pixel Operator 16 px bitmap UI faces (Jayvee Enaguas / HarvettFox96) | CC0 1.0 Universal | `crates/orpheus-ui/fonts/LICENSE-PixelOperator.txt` |
 | `sim/assets/unifont-subset.hex` | GNU Unifont glyph subset | SIL OFL 1.1 | `sim/assets/OFL-unifont.txt` |
 | `crates/orpheus-tts/src/lexicon.bin`, `crates/orpheus-tts/data/eval.tsv` | Pronunciations from the CMU Pronouncing Dictionary (cmudict, commit `74790861`), selected and re-encoded by `cargo xtask tts-lexicon` (30 entries for words cmudict lacks are the project's own, `lexgen::EXTRA`) | BSD-2-Clause-style (Carnegie Mellon University) | `crates/orpheus-tts/data/LICENSE-CMUDICT` |
 

@@ -209,11 +209,19 @@ macro_rules! builtin_font {
     }};
 }
 
-/// UI font: DejaVu Sans Condensed 12 px, 2 bits per pixel. 17,794 B, so
-/// two pieces (`builtin_font!`).
+/// UI font: DejaVu Sans Condensed 12 px, 2 bits per pixel (17,794 B, two
+/// pieces via `builtin_font!`), or Pixel Operator 16 px 1-bpp when feature
+/// `pixel-font` is enabled (3,959 B, single piece).
+#[cfg(not(feature = "pixel-font"))]
 pub static UI: Font = builtin_font!("../fonts/ui12.yfnt");
-/// UI bold: DejaVu Sans Condensed Bold 12 px (titles, clock).
+#[cfg(feature = "pixel-font")]
+pub static UI: Font = builtin_font!("../fonts/ui16_po.yfnt");
+/// UI bold: DejaVu Sans Condensed Bold 12 px (titles, clock), or Pixel
+/// Operator Bold 16 px 1-bpp when feature `pixel-font` is enabled.
+#[cfg(not(feature = "pixel-font"))]
 pub static UI_BOLD: Font = builtin_font!("../fonts/ui12b.yfnt");
+#[cfg(feature = "pixel-font")]
+pub static UI_BOLD: Font = builtin_font!("../fonts/ui16_po_b.yfnt");
 /// Large numerals, 28 px digits (Fira Sans Condensed), 4 bits per pixel.
 pub static NUM28: Font = builtin_font!("../fonts/num28.yfnt");
 /// Secondary numerals, 16 px digits (Fira Sans Condensed Medium).
@@ -469,8 +477,14 @@ mod tests {
     fn builtin() -> Vec<(&'static str, &'static Font, &'static [u8])> {
         #[allow(unused_mut)]
         let mut v: Vec<(&'static str, &'static Font, &'static [u8])> = vec![
+            #[cfg(not(feature = "pixel-font"))]
             ("ui12", &UI, include_bytes!("../fonts/ui12.yfnt")),
+            #[cfg(not(feature = "pixel-font"))]
             ("ui12b", &UI_BOLD, include_bytes!("../fonts/ui12b.yfnt")),
+            #[cfg(feature = "pixel-font")]
+            ("ui16_po", &UI, include_bytes!("../fonts/ui16_po.yfnt")),
+            #[cfg(feature = "pixel-font")]
+            ("ui16_po_b", &UI_BOLD, include_bytes!("../fonts/ui16_po_b.yfnt")),
             ("num28", &NUM28, include_bytes!("../fonts/num28.yfnt")),
             ("num16", &NUM16, include_bytes!("../fonts/num16.yfnt")),
             ("book16", &BOOK16, include_bytes!("../fonts/book16.yfnt")),
@@ -508,8 +522,11 @@ mod tests {
             }
             assert_eq!(n, usize::from(whole.n_glyphs), "{name}: every glyph found");
         }
-        let (head, tail) = UI.piece_bytes();
-        assert!(head > index_len(include_bytes!("../fonts/ui12.yfnt")) && tail > 0, "{head} + {tail}");
+        #[cfg(not(feature = "pixel-font"))]
+        {
+            let (head, tail) = UI.piece_bytes();
+            assert!(head > index_len(include_bytes!("../fonts/ui12.yfnt")) && tail > 0, "{head} + {tail}");
+        }
     }
 
     /// The cut never falls inside a glyph's bitmap, also when bitmaps are
@@ -540,10 +557,26 @@ mod tests {
     fn builtin_fonts_parse() {
         let a = UI.glyph('A').unwrap();
         assert!(a.adv > 4 && a.w > 4 && a.top == 9);
-        assert!(UI.glyph('Ж').is_some());
-        assert!(UI.glyph('Ω').is_some());
+        #[cfg(not(feature = "pixel-font"))]
+        {
+            assert!(UI.glyph('Ж').is_some());
+            assert!(UI.glyph('Ω').is_some());
+            assert!(UI_BOLD.glyph('я').is_some());
+        }
+        #[cfg(feature = "pixel-font")]
+        {
+            assert_eq!(a.bpp, 1);
+            assert_eq!(UI_BOLD.glyph('A').unwrap().bpp, 1);
+            assert_eq!(UI.descent, 2);
+            assert_eq!(UI.line, 13);
+            assert!(UI.glyph('é').is_some());
+            for sym in ['▶', '⏸', '▸', '◀', '◂', '◄', '▲', '▼', '−', '→', '←', '✓', '✕', '♪', '●', '∞', '—', '…'] {
+                let g = UI.glyph(sym).unwrap_or_else(|| panic!("missing UI symbol U+{:04X}", sym as u32));
+                assert_eq!(g.bpp, 1);
+                assert!(g.adv > 0 && g.w > 0 && g.h > 0, "empty UI symbol U+{:04X}", sym as u32);
+            }
+        }
         assert!(UI.glyph('中').is_none());
-        assert!(UI_BOLD.glyph('я').is_some());
         let z = NUM28.glyph('0').unwrap();
         let one = NUM28.glyph('1').unwrap();
         assert_eq!(z.adv, one.adv, "numerals are tabular");
