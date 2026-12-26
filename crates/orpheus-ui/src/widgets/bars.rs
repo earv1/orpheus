@@ -103,6 +103,20 @@ pub fn draw_status_bar(g: &mut Gfx<'_>, s: &Status, title: Option<&str>) {
     }
 }
 
+/// Left edge of the Classic status bar title box (leaves clear separation from
+/// the 10 px left transport icon drawn at x = 5..15).
+const CLASSIC_TITLE_X: i16 = 18;
+/// Right margin reserved for the 20 px battery icon at `w - 24..w - 4` plus a
+/// 2 px gap (`128 - 102 = 26`).
+const CLASSIC_TITLE_RIGHT: i16 = 26;
+
+/// Available title width in the Classic status bar for a bar of width `w`.
+#[must_use]
+pub const fn classic_title_width(w: i16) -> i16 {
+    let avail = w - CLASSIC_TITLE_X - CLASSIC_TITLE_RIGHT;
+    if avail > 0 { avail } else { 0 }
+}
+
 fn draw_status_bar_classic(g: &mut Gfx<'_>, s: &Status, title: Option<&str>) {
     let (w, h) = g.size();
     g.fill_role(Rect::new(0, 0, w, h), Role::Surface);
@@ -121,9 +135,9 @@ fn draw_status_bar_classic(g: &mut Gfx<'_>, s: &Status, title: Option<&str>) {
     if let Some((ic, c)) = left_ic {
         g.icon(5, (h - i16::from(ic.h)) / 2, ic, c);
     }
-    let title_box_w = (w - 52).max(0);
+    let title_box_w = classic_title_width(w);
     let title_w = title.map_or(0, |l| g.measure(l, FontId::UiBold).min(title_box_w));
-    let reserved = ((w + title_w) / 2 + 2).max(26);
+    let reserved = (CLASSIC_TITLE_X + (title_box_w + title_w) / 2 + 2).max(CLASSIC_TITLE_X);
     let mut x = w - 4;
     x -= 20;
     draw_battery(g, x, 3, s.battery, s.charging);
@@ -146,7 +160,7 @@ fn draw_status_bar_classic(g: &mut Gfx<'_>, s: &Status, title: Option<&str>) {
         g.icon(x, (h - i16::from(ic.h)) / 2, ic, c);
     }
     if let Some(l) = title {
-        g.text_in(26, 11, title_box_w, l, FontId::UiBold, text, Align::Center);
+        g.text_in(CLASSIC_TITLE_X, 11, title_box_w, l, FontId::UiBold, text, Align::Center);
     }
 }
 
@@ -269,5 +283,25 @@ mod tests {
         assert_eq!(fb[13 * 128], pal.mix(Role::Surface, Role::TextDim, 140));
         // Left play icon rendered in Text colour around x=6..10, y=5..7.
         assert_eq!(fb[6 * 128 + 6], pal.get(Role::Text));
+    }
+
+    /// Regression (2026-12-26): Classic status bar truncated `"Now Playing"`
+    /// to `"Now Play..."` with Pixel Operator Bold (`ui16_po_b.yfnt`) when
+    /// `title_box_w` was `w - 52` (76 px).
+    #[test]
+    fn regress_classic_now_playing_title_fits_without_truncation() {
+        let mut fb = std::vec![0u16; FB_PIXELS];
+        let mut dirty = DirtySet::new();
+        let pal = Theme::Classic.palette(Accent::Blue);
+        let mut g = Gfx::new(&mut fb, &mut dirty, pal, None);
+        let avail = classic_title_width(STATUS_BAR.w);
+        let w = g.measure("Now Playing", FontId::UiBold);
+        assert!(
+            w <= avail,
+            "\"Now Playing\" ({w} px in UI_BOLD) must fit in Classic status bar title width ({avail} px)"
+        );
+        // Clear separation from left play icon (5..15) and right battery (104..124).
+        assert!(CLASSIC_TITLE_X >= 5 + i16::from(icons::PLAY.w) + 2);
+        assert!(CLASSIC_TITLE_X + avail <= STATUS_BAR.w - 24 - 2);
     }
 }
