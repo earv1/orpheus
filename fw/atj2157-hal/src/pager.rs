@@ -177,6 +177,97 @@ fn prepare_bounce(_core: &PagerCore, _pc: u32, _xpsr: u32) -> Option<(u32, u32)>
 /// read.
 // Out of line: its locals are not in the frame of every fault (`xtask
 // stack`, the pager context).
+/// Scratch buffer for `cold-code` bounce instruction reads on NAND (where
+/// reads are 1 KiB ECC sectors).
+#[cfg(all(feature = "cold-code", feature = "nand-pager"))]
+#[repr(C, align(4))]
+struct NandBounceScratch(UnsafeCell<[u8; 1024]>);
+#[cfg(all(feature = "cold-code", feature = "nand-pager"))]
+unsafe impl Sync for NandBounceScratch {}
+#[cfg(all(feature = "cold-code", feature = "nand-pager"))]
+#[unsafe(link_section = ".uninit.pager_nand_bounce")]
+static NAND_BOUNCE_SCRATCH: NandBounceScratch = NandBounceScratch(UnsafeCell::new([0; 1024]));
+
+/// Read one 1 KiB page-store line at `store + offset` into `dst_cpu` (SRAM2/3).
+///
+/// Under `nand-pager`, `store` is a 1 KiB-aligned byte offset into the Micron
+/// 8 GB MLC NAND (`row = (store + offset) >> 13`, `sector = ((store + offset) >> 10) & 7`).
+#[inline(always)]
+unsafe fn read_store_line(store: u32, offset: u32, dst_cpu: u32) -> bool {
+    #[cfg(not(feature = "nand-pager"))]
+    {
+        // SAFETY: caller guarantees `dst_cpu` is an unmapped 1 KiB SRAM2/3 line and DMA0 is ours.
+        unsafe { crate::nor::read_dma(store + offset, dst_cpu, 1024, None) }.is_ok()
+    }
+    #[cfg(feature = "nand-pager")]
+    {
+        let abs_sector = (store >> 10).wrapping_add(offset >> 10);
+        let row = abs_sector >> 3;
+        let sec = abs_sector & 7;
+        // SAFETY: caller guarantees `dst_cpu` is a 4-byte-aligned 1 KiB SRAM2/3 line and DMA0 is ours.
+        unsafe {
+            crate::nand::read_sector_dma(&crate::nand::Config::CAPPSU_MICRON_8GB, row, sec, dst_cpu)
+        }
+        .is_ok()
+    }
+}
+
+/// Read `2 * FETCH_HALFWORDS` bytes from `store + off` into `fetch` for a
+/// bounced instruction (`cold-code`).
+#[cfg(feature = "cold-code")]
+#[inline(always)]
+unsafe fn read_store_bounce(store: u32, off: u32, fetch: *mut [u16; FETCH_HALFWORDS]) -> bool {
+    #[cfg(not(feature = "nand-pager"))]
+    {
+        unsafe { crate::nor::read_dma(store + off, fetch as u32, 2 * FETCH_HALFWORDS as u32, None) }
+            .is_ok()
+    }
+    #[cfg(feature = "nand-pager")]
+    {
+        let nbytes = 2 * FETCH_HALFWORDS;
+        let abs = store.wrapping_add(off);
+        let sec0 = abs >> 10;
+        let in_sec = (abs & 1023) as usize;
+        let scratch = NAND_BOUNCE_SCRATCH.0.get() as *mut u8;
+        let first = nbytes.min(1024 - in_sec);
+        let ok0 = unsafe {
+            crate::nand::read_sector_dma(
+                &crate::nand::Config::CAPPSU_MICRON_8GB,
+                sec0 >> 3,
+                sec0 & 7,
+                scratch as u32,
+            )
+        }
+        .is_ok();
+        if !ok0 {
+            return false;
+        }
+        let dst = fetch as *mut u8;
+        unsafe {
+            core::ptr::copy_nonoverlapping(scratch.add(in_sec), dst, first);
+        }
+        if first < nbytes {
+            let sec1 = sec0 + 1;
+            let ok1 = unsafe {
+                crate::nand::read_sector_dma(
+                    &crate::nand::Config::CAPPSU_MICRON_8GB,
+                    sec1 >> 3,
+                    sec1 & 7,
+                    scratch as u32,
+                )
+            }
+            .is_ok();
+            if !ok1 {
+                return false;
+            }
+            unsafe {
+                core::ptr::copy_nonoverlapping(scratch, dst.add(first), nbytes - first);
+            }
+        }
+        true
+    }
+}
+
 #[cfg(feature = "cold-code")]
 #[inline(never)]
 #[unsafe(link_section = ".text.resident.pager_bounce")]
@@ -186,7 +277,9 @@ fn prepare_bounce(core: &PagerCore, pc: u32, xpsr: u32) -> Option<(u32, u32)> {
     let store = STORE.load(Ordering::Relaxed);
     // SAFETY: `FETCH` is the handler's own buffer in SRAM0; DMA channel 0
     // is the pager's.
-    unsafe { crate::nor::read_dma(store + off, fetch as u32, 2 * FETCH_HALFWORDS as u32, None) }.ok()?;
+    if !unsafe { read_store_bounce(store, off, fetch) } {
+        return None;
+    }
     // SAFETY: the DMA transfer has completed; only this handler uses it.
     let code = unsafe { &*fetch };
     let slot = depth().min(DEPTHS - 1);
@@ -255,7 +348,7 @@ pub(crate) extern "C" fn orpheus_pager_fault(frame: *mut u32, exc_return: u32, i
             let store = STORE.load(Ordering::Relaxed);
             // SAFETY: `phys` is a line of SRAM2/3 that no mapped region
             // covers (the core unmapped it); DMA channel 0 is the pager's.
-            let ok = unsafe { crate::nor::read_dma(store + nor_offset, phys, 1024, None) }.is_ok();
+            let ok = unsafe { read_store_line(store, nor_offset, phys) };
             let dt = crate::time::now_us_raw().wrapping_sub(t0);
             LOAD_US.fetch_add(dt, Ordering::Relaxed);
             LOAD_MAX_US.fetch_max(dt, Ordering::Relaxed);

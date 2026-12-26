@@ -198,6 +198,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bringup-nand-pager"
+version = "0.1.0"
+dependencies = [
+ "atj2157-hal",
+ "embassy-executor",
+ "embassy-time",
+ "orpheus-pager",
+ "orpheus-proto",
+ "static_cell",
+ "yoton-bsp",
+]
+
+[[package]]
 name = "bringup-nor"
 version = "0.1.0"
 dependencies = [

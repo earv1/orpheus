@@ -49,6 +49,29 @@ pub struct Pins<'a> {
     pub cs_drive: u32,
 }
 
+static LCD_DMA_CH: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0xFF);
+
+/// Wait for any in-flight LCD DMA blit (sharing GPIO0–11 with parallel NAND)
+/// to drain before the resident NAND driver remuxes the shared bus.
+#[unsafe(link_section = ".text.resident.nand")]
+pub(crate) fn wait_dma_idle() {
+    let ch = LCD_DMA_CH.load(core::sync::atomic::Ordering::Relaxed);
+    if ch == 0xFF {
+        return;
+    }
+    let ctl = Reg::at(0xC007_0104 + usize::from(ch) * 0x100);
+    if (ctl.read() & 1) != 0 {
+        let mut guard = 1_000_000u32;
+        while (ctl.read() & 1) != 0 && guard > 0 {
+            guard -= 1;
+        }
+        // Let the LCD FIFO drain onto the 8080 bus before remuxing pins.
+        for _ in 0..256 {
+            cortex_m::asm::nop();
+        }
+    }
+}
+
 pub struct Lcm {
     dma: Channel,
 }
@@ -71,6 +94,7 @@ impl Lcm {
             gpio::mfp(usize::from(p)).modify(|v| (v & !0x1F) | 2);
         }
         gpio::mfp(usize::from(pins.cs)).modify(|v| (v & !(0x1F | 0x7000)) | 2 | (pins.cs_drive << 12));
+        LCD_DMA_CH.store(dma.number() as u8, core::sync::atomic::Ordering::Relaxed);
         dma.enable_irq();
         Self { dma }
     }

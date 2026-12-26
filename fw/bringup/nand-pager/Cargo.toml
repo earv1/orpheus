@@ -1,0 +1,18 @@
+[package]
+name = "bringup-nand-pager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+atj2157-hal = { path = "../../atj2157-hal", features = ["nand-pager"] }
+orpheus-pager = { path = "../../../crates/orpheus-pager" }
+orpheus-proto.workspace = true
+yoton-bsp = { path = "../../yoton-bsp" }
+embassy-executor = "0.10"
+embassy-time = "0.5"
+static_cell = "2"
+
+[lints]
+workspace = true

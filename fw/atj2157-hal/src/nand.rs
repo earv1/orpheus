@@ -140,6 +140,7 @@ struct SavedMfp([u32; 15]);
 
 #[unsafe(link_section = ".text.resident.nand")]
 fn acquire_pins(cmd_fe: u8) -> SavedMfp {
+    crate::lcm::wait_dma_idle();
     let mut saved = [0u32; 15];
     for (i, &off) in MFP_OFFSETS.iter().enumerate() {
         saved[i] = Reg::at(GPIO_MFP_BASE + off).read();

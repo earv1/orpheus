@@ -16,6 +16,9 @@ prof = []
 # `orpheus_pager::bounce`). Only the firmware enables it: without it such a
 # fault is fatal, as before PG-2, and the payloads keep their room.
 cold-code = []
+# Cappsu/NAND port: back the demand pager with parallel NAND (`crate::nand`)
+# instead of SPI NOR (`crate::nor`).
+nand-pager = []
 
 [dependencies]
 atj2157-pac = { path = "../../crates/atj2157-pac" }
