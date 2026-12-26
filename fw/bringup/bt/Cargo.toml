@@ -1,0 +1,18 @@
+[package]
+name = "bringup-bt"
+description = "Bluetooth ATS2851 UART1 bring-up: pad listen and ready-event capture"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+atj2157-hal = { path = "../../atj2157-hal" }
+yoton-bsp = { path = "../../yoton-bsp" }
+orpheus-proto.workspace = true
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread"] }
+embassy-time = "0.5"
+static_cell = "2"
+
+[lints]
+workspace = true
