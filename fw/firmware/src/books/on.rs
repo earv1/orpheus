@@ -24,7 +24,9 @@ use crate::media;
 pub const TAG: u16 = 0x102;
 
 /// The model and the card side, in `.bss` (`init`, before the tasks).
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut SHELF: MaybeUninit<Shelf> = MaybeUninit::uninit();
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut DESK: MaybeUninit<Desk> = MaybeUninit::uninit();
 
 /// Who holds the model ([`SHELF`]): nobody, the UI task, the card task.

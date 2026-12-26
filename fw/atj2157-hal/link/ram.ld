@@ -64,6 +64,13 @@ SECTIONS
 
     /* Frame buffer: not zeroed, not loaded (the host reads it). */
     .framebuffer (NOLOAD) : { KEEP(*(.framebuffer)) } > SRAM1
+    .sram1 (NOLOAD) : ALIGN(4)
+    {
+        __sram1_bss_start = .;
+        *(.sram1 .sram1.*)
+        . = ALIGN(4);
+        __sram1_bss_end = .;
+    } > SRAM1
 
     /DISCARD/ : { *(.ARM.exidx .ARM.exidx.*) *(.ARM.extab .ARM.extab.*) }
 }

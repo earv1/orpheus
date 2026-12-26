@@ -147,6 +147,7 @@ fn hand_paused_cmd_on() {
 }
 
 /// Text reply of the last command (read through the developer channel).
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 pub static REPLY: critical_section::Mutex<core::cell::RefCell<([u8; 1024], usize)>> =
     critical_section::Mutex::new(core::cell::RefCell::new(([0; 1024], 0)));
 
@@ -1262,6 +1263,7 @@ pub unsafe fn usb_extents() -> &'static mut [u8] {
         core::slice::from_raw_parts_mut((&raw mut POOL.arena).cast::<u8>().add(EXTENTS_AT), EXTENTS_LEN)
     }
 }
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut CACHE: [CacheSlot; 8] = [CacheSlot::EMPTY; 8];
 /// The path walk's directory cache (`/.orpheus/library`, the art cache…:
 /// a walk from the root of a large card takes tens of sector reads).
@@ -2860,6 +2862,7 @@ async fn to_usb(slot: &mut Option<Volume<'static, Card>>) {
 const SCRATCH_FRAMES: usize = 256;
 #[repr(C, align(4))]
 struct Scratch([i32; SCRATCH_FRAMES * 2]);
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut SCRATCH: Scratch = Scratch([0; SCRATCH_FRAMES * 2]);
 
 /// The first `n` (≤ 512) `i16` samples of the scratch buffer.
@@ -2878,6 +2881,7 @@ fn scratch32(n: usize) -> &'static mut [i32] {
 
 /// DSP chain between decoder and DAC (AU-6), ~4 KiB; written once at the
 /// start of the audio task, used only by it.
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut CHAIN: core::mem::MaybeUninit<orpheus_dsp::Chain> = core::mem::MaybeUninit::uninit();
 
 /// Build the DSP chain. Called from `main` before the executors start: a

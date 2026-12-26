@@ -88,6 +88,14 @@ core::arch::global_asm!(
     "    it lo",
     "    strlo r2, [r0], #4",
     "    blo 1b",
+    // Zero .sram1 (overflow BSS placed in SRAM1).
+    "    ldr r0, =__sram1_bss_start",
+    "    ldr r1, =__sram1_bss_end",
+    "    movs r2, #0",
+    "3:  cmp r0, r1",
+    "    it lo",
+    "    strlo r2, [r0], #4",
+    "    blo 3b",
     // Paint the stack (all but the top 64 bytes) for high-water marks.
     "    ldr r0, =__stack_bottom",
     "    ldr r1, =__stack_top",

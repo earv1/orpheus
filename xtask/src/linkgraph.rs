@@ -41,7 +41,7 @@ impl Kind {
             Self::Code
         } else if is(".rodata") || out.starts_with(".pr_") {
             Self::Rodata
-        } else if [".data", ".bss", ".uninit", ".stack", ".framebuffer"].iter().any(|p| is(p)) {
+        } else if [".data", ".bss", ".uninit", ".stack", ".framebuffer", ".sram1"].iter().any(|p| is(p)) {
             Self::Ram
         } else {
             Self::Other

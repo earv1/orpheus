@@ -18,10 +18,13 @@ use crate::text::{for_each_visual, is_cjk, no_line_start};
 use crate::theme::{Palette, Role};
 
 /// Panel width and height in pixels.
+#[cfg(feature = "wide-160")]
+pub const SCREEN_W: i16 = 160;
+#[cfg(not(feature = "wide-160"))]
 pub const SCREEN_W: i16 = 128;
 pub const SCREEN_H: i16 = 128;
 /// Pixels in the frame buffer.
-pub const FB_PIXELS: usize = 128 * 128;
+pub const FB_PIXELS: usize = (SCREEN_W as usize) * (SCREEN_H as usize);
 /// The whole panel.
 pub const SCREEN: Rect = Rect::new(0, 0, SCREEN_W, SCREEN_H);
 /// Status bar (05 §4).
@@ -283,8 +286,8 @@ impl<'a> Gfx<'a> {
     }
 
     fn idx(x: i16, y: i16) -> usize {
-        // Callers clip to the panel first, so both are in 0..128.
-        usize::try_from(y).unwrap_or(0) * 128 + usize::try_from(x).unwrap_or(0)
+        // Callers clip to the panel first, so x in 0..SCREEN_W, y in 0..SCREEN_H.
+        usize::try_from(y).unwrap_or(0) * (SCREEN_W as usize) + usize::try_from(x).unwrap_or(0)
     }
 
     /// Read a pixel (local coordinates); `None` outside the clip.

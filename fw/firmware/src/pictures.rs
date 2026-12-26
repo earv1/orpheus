@@ -48,7 +48,8 @@ use crate::audio::{Ring, boost};
 use crate::media::{self, PicJob, Server, Vol};
 
 /// Panel width: the frame buffer's stride.
-const STRIDE: usize = 128;
+const STRIDE: usize = yoton_bsp::display::WIDTH as usize;
+const PANEL_H: usize = yoton_bsp::display::HEIGHT as usize;
 
 /// The current track's album art in the cache: the key of its small copy
 /// (the big copy has the same key at 128 × 128).
@@ -92,7 +93,7 @@ pub async fn serve_idle(vol: &mut Vol, ring: &mut Ring, arena: &mut [u8], srv: &
 /// The job's box, if it lies inside the panel.
 fn job_box(j: &PicJob) -> Option<(usize, usize, u16, u16)> {
     let (x, y, w, h) = (usize::from(j.x), usize::from(j.y), u16::from(j.w), u16::from(j.h));
-    (w > 0 && h > 0 && x + usize::from(w) <= STRIDE && y + usize::from(h) <= STRIDE).then_some((x, y, w, h))
+    (w > 0 && h > 0 && x + usize::from(w) <= STRIDE && y + usize::from(h) <= PANEL_H).then_some((x, y, w, h))
 }
 
 /// The frame buffer the UI lent for `j`.
@@ -102,7 +103,7 @@ fn frame_buffer(j: &PicJob) -> &'static mut [u16] {
     // `media::picture_start` succeeded and `picture_done` has not been
     // called). The slice is used only until `picture_done`; the
     // critical sections of `PIC_SLOT`/`PIC_RESULT` order the accesses.
-    unsafe { core::slice::from_raw_parts_mut(j.fb as *mut u16, STRIDE * STRIDE) }
+    unsafe { core::slice::from_raw_parts_mut(j.fb as *mut u16, STRIDE * PANEL_H) }
 }
 
 /// A picture file into the job's box.

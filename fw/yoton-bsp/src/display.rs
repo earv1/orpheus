@@ -10,10 +10,14 @@ use atj2157_hal::pwm::Pwm;
 
 use crate::pins;
 
+#[cfg(feature = "cappsu")]
+pub const WIDTH: u32 = 160;
+#[cfg(not(feature = "cappsu"))]
 pub const WIDTH: u32 = 128;
 pub const HEIGHT: u32 = 128;
+pub const FB_BYTES: u32 = WIDTH * HEIGHT * 2;
 #[cfg(feature = "cappsu")]
-const X_OFS: u8 = 16; // center 128px inside Cappsu's 160x128 landscape panel
+const X_OFS: u8 = 0; // native 160x128 landscape panel
 #[cfg(not(feature = "cappsu"))]
 const X_OFS: u8 = 2;
 
@@ -90,11 +94,19 @@ const INIT: &[(u8, &[u8], u16)] = &[
     (0x29, &[], 0),     // display on
 ];
 
-/// The frame buffer: 128 × 128 RGB565 in SRAM1 (`0x158000`, read by the
-/// host for screenshots).
-#[unsafe(link_section = ".framebuffer")]
+/// The frame buffer: RGB565 (`WIDTH × HEIGHT`, read by the host for
+/// screenshots). On 128 × 128 builds it sits in SRAM1 (`0x158000`, 32 KiB);
+/// on 160 × 128 Cappsu builds (40 KiB > SRAM1) it sits in `.uninit` in SRAM0.
+#[cfg_attr(not(feature = "cappsu"), unsafe(link_section = ".framebuffer"))]
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".uninit"))]
 static mut FRAMEBUFFER: [u16; (WIDTH * HEIGHT) as usize] = [0; (WIDTH * HEIGHT) as usize];
 static FB_TAKEN: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Physical address of the frame buffer (used by USB `REQ_FRAME`).
+#[must_use]
+pub fn framebuffer_addr() -> u32 {
+    (&raw const FRAMEBUFFER) as u32
+}
 
 /// Take the frame buffer (once).
 pub fn take_framebuffer() -> Option<&'static mut [u16; (WIDTH * HEIGHT) as usize]> {

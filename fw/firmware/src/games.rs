@@ -66,6 +66,7 @@ pub struct GamesRam {
 
 /// In `.bss` (no initial image in the resident copy: a `const` hub is not
 /// all zeros and would land in `.data`).
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut RAM: MaybeUninit<GamesRam> = MaybeUninit::uninit();
 
 /// The bytes a job reads into or writes from: the UI's while no job is

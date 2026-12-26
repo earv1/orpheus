@@ -18,9 +18,9 @@ use crate::services::{CardState, Services, mini_player};
 use crate::settings::id;
 use crate::strings::{Lang, Str};
 
-const COLS: usize = 4;
+const COLS: usize = (orpheus_ui::gfx::SCREEN_W as usize) / 32;
 /// Cells on the screen (three rows).
-const CELLS: usize = 12;
+const CELLS: usize = COLS * 3;
 const CELL: i16 = 32;
 
 #[derive(Default)]
@@ -108,8 +108,9 @@ impl HomeScreen {
     }
 
     fn cell(&self, pos: u8) -> Rect {
-        let p = i16::from(pos) - i16::from(self.top_row()) * COLS as i16;
-        Rect::new((p % 4) * CELL, (p / 4) * CELL, CELL, CELL)
+        let cols = COLS as i16;
+        let p = i16::from(pos) - i16::from(self.top_row()) * cols;
+        Rect::new((p % cols) * CELL, (p / cols) * CELL, CELL, CELL)
     }
 
     fn draw_cell(&self, g: &mut Gfx<'_>, pos: u8) {

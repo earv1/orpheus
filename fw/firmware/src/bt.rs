@@ -308,6 +308,7 @@ pub fn test_command(rest: &[u8]) -> bool {
     REQS.try_send((r, true)).is_ok()
 }
 
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut DRIVER: MaybeUninit<Driver> = MaybeUninit::uninit();
 static mut RING: [u8; hw::RING] = [0; hw::RING];
 

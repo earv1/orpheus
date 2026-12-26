@@ -63,7 +63,15 @@ SECTIONS
     } > SRAM0
 
     /* Frame buffer: not zeroed, not loaded (the host reads it). */
+    /* Frame buffer (128x128 builds) and overflow BSS placed in SRAM1. */
     .framebuffer (NOLOAD) : { KEEP(*(.framebuffer)) } > SRAM1
+    .sram1 (NOLOAD) : ALIGN(4)
+    {
+        __sram1_bss_start = .;
+        *(.sram1 .sram1.*)
+        . = ALIGN(4);
+        __sram1_bss_end = .;
+    } > SRAM1
 
     /DISCARD/ : { *(.ARM.exidx .ARM.exidx.*) *(.ARM.extab .ARM.extab.*) }
 }

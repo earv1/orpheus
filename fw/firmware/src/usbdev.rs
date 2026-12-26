@@ -7,7 +7,7 @@ use atj2157_hal::{executor, log, time, usb, wdt};
 use embassy_time::Timer;
 use embassy_usb::{Builder, Config};
 use orpheus_proto::devchan::{self as dc, Info};
-use orpheus_proto::{logring, mem};
+use orpheus_proto::logring;
 use orpheus_usb::devchan::{DevChannel, Target};
 
 const REATTACH: u16 = 0x10;
@@ -54,14 +54,16 @@ impl Target for Fw {
     fn read_frame(&mut self, offset: u32, buf: &mut [u8]) -> usize {
         // Hold the UI's drawing while a screenshot is read in pieces, so it
         // shows one frame (a scrolling row otherwise mixes two frames).
-        let n = buf.len().min((mem::FB_SIZE.saturating_sub(offset)) as usize);
-        let until = if offset as usize + n >= mem::FB_SIZE as usize {
+        let fb_size = yoton_bsp::display::FB_BYTES;
+        let fb_base = yoton_bsp::display::framebuffer_addr();
+        let n = buf.len().min((fb_size.saturating_sub(offset)) as usize);
+        let until = if offset as usize + n >= fb_size as usize {
             0
         } else {
             (time::now_us() / 1000) as u32 + 300
         };
         crate::ui::SHOT_HOLD_UNTIL_MS.store(until, Ordering::Relaxed);
-        self.read_mem(mem::FB_BASE + offset, &mut buf[..n]);
+        self.read_mem(fb_base + offset, &mut buf[..n]);
         n
     }
     fn read_log(&mut self, offset: u32, buf: &mut [u8]) -> usize {

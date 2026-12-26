@@ -1000,7 +1000,7 @@ fn gram_shot_hook(ui: &mut Ui, fb: &mut [u16]) {
     let mut row = [0u8; 1 + 3 * display::WIDTH as usize];
     for y in 0..display::HEIGHT {
         match mode {
-            2 => ui.disp.read_pixels_raw(0, y as u8, 127, y as u8, &mut row),
+            2 => ui.disp.read_pixels_raw(0, y as u8, (display::WIDTH - 1) as u8, y as u8, &mut row),
             3 => ui.disp.read_pixels_raw(32, y as u8, 159, y as u8, &mut row),
             _ => ui.disp.read_pixels(0, y, &mut row),
         }
@@ -1098,6 +1098,7 @@ fn session_set_hooks(ui: &mut Ui, sid: orpheus_apps::settings::SettingId, want: 
     }
 }
 
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut FW_CELL: core::mem::MaybeUninit<Fw> = core::mem::MaybeUninit::uninit();
 static mut STORE_CELL: Option<Store<NorRegion, 4>> = None;
 
@@ -1107,6 +1108,7 @@ const _: () = assert!(
     orpheus_apps::settings::STORE_KEYS + orpheus_apps::settings::MIN_FREE_STORE_KEYS
         <= orpheus_settings::MAX_KEYS
 );
+#[cfg_attr(feature = "cappsu", unsafe(link_section = ".sram1"))]
 static mut UI_CELL: core::mem::MaybeUninit<Ui> = core::mem::MaybeUninit::uninit();
 
 /// Once, from the UI task.

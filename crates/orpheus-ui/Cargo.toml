@@ -28,6 +28,8 @@ screen-reader = []
 # replacing DejaVu Sans Condensed 12 px (`ui12`/`ui12b`) to save ~22 KiB of
 # rodata and eliminate anti-aliasing blur on 128 × 128 displays.
 pixel-font = []
+# 160 × 128 landscape display (Cappsu 72GB ST7735S).
+wide-160 = []
 
 [dependencies]
 embedded-graphics-core = "0.4"

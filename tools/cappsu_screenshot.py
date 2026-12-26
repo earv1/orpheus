@@ -22,7 +22,7 @@ VID = 0x1209
 PID = 0x0001
 REQ_FRAME = 0x03
 REQ_TEST = 0x06
-FB_SIZE = 128 * 128 * 2
+FB_MAX = 160 * 128 * 2
 
 
 def send_test_cmd(dev, cmd: bytes, timeout_s: float = 4.0) -> str:
@@ -43,15 +43,19 @@ def send_test_cmd(dev, cmd: bytes, timeout_s: float = 4.0) -> str:
 def read_frame_bytes(dev) -> bytes:
     buf = bytearray()
     chunk = 1024
-    while len(buf) < FB_SIZE:
+    while len(buf) < FB_MAX:
         off = len(buf)
-        n = min(chunk, FB_SIZE - off)
+        n = min(chunk, FB_MAX - off)
         data = bytes(
             dev.ctrl_transfer(0xC0, REQ_FRAME, off & 0xFFFF, (off >> 16) & 0xFFFF, n, timeout=2000)
         )
         if not data:
-            raise RuntimeError(f"Zero-length REQ_FRAME read at {off}")
+            break
         buf.extend(data)
+        if len(data) < n:
+            break
+    if len(buf) not in (128 * 128 * 2, 160 * 128 * 2):
+        raise RuntimeError(f"Unexpected REQ_FRAME size: {len(buf)} bytes")
     return bytes(buf)
 
 
@@ -87,33 +91,39 @@ def main() -> int:
 
     if args.source == "fb":
         raw = read_frame_bytes(dev)
-        img = rgb565_to_image(raw, 128, 128)
-        info = "fb (SRAM 0x158000)"
+        w = len(raw) // (128 * 2)
+        img = rgb565_to_image(raw, w, 128)
+        info = f"fb ({w}x128)"
     elif args.source == "gram":
         reply = send_test_cmd(dev, b"ui gram-shot")
         if not reply.startswith("gram-shot ok"):
             print(f"ERROR: firmware returned {reply!r}", file=sys.stderr)
             return 1
         raw = read_frame_bytes(dev)
-        img = rgb565_to_image(raw, 128, 128)
+        w = len(raw) // (128 * 2)
+        img = rgb565_to_image(raw, w, 128)
         info = reply
     else:  # gram-full (160x128)
         r1 = send_test_cmd(dev, b"ui gram-shot raw")
         if not r1.startswith("gram-shot ok"):
             print(f"ERROR: firmware returned {r1!r}", file=sys.stderr)
             return 1
-        left = rgb565_to_image(read_frame_bytes(dev), 128, 128)
-
-        r2 = send_test_cmd(dev, b"ui gram-shot right")
-        if not r2.startswith("gram-shot ok"):
-            print(f"ERROR: firmware returned {r2!r}", file=sys.stderr)
-            return 1
-        right = rgb565_to_image(read_frame_bytes(dev), 128, 128)
-
-        img = Image.new("RGB", (160, 128))
-        img.paste(left, (0, 0))
-        img.paste(right.crop((96, 0, 128, 128)), (128, 0))
-        info = f"{r1} + {r2}"
+        raw1 = read_frame_bytes(dev)
+        w1 = len(raw1) // (128 * 2)
+        if w1 == 160:
+            img = rgb565_to_image(raw1, 160, 128)
+            info = r1
+        else:
+            left = rgb565_to_image(raw1, 128, 128)
+            r2 = send_test_cmd(dev, b"ui gram-shot right")
+            if not r2.startswith("gram-shot ok"):
+                print(f"ERROR: firmware returned {r2!r}", file=sys.stderr)
+                return 1
+            right = rgb565_to_image(read_frame_bytes(dev), 128, 128)
+            img = Image.new("RGB", (160, 128))
+            img.paste(left, (0, 0))
+            img.paste(right.crop((96, 0, 128, 128)), (128, 0))
+            info = f"{r1} + {r2}"
 
     img.save(args.output)
     raw_rgb = img.tobytes()
