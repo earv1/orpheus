@@ -22,6 +22,7 @@ pub mod i2c_soft;
 pub mod interrupt;
 pub mod lcm;
 pub mod log;
+pub mod nand;
 pub mod nor;
 pub mod pager;
 pub mod persist;

@@ -170,7 +170,10 @@ fn unmount(part: &str) {
         .output();
 }
 
+#[cfg(target_os = "linux")]
 const O_DIRECT: i32 = libc::O_DIRECT;
+#[cfg(not(target_os = "linux"))]
+const O_DIRECT: i32 = 0;
 
 /// Read `path` with direct I/O in [`CHUNK`] pieces; `check(k, piece)` per
 /// MiB on a thread of its own (the next read is not held up by the check:

@@ -173,6 +173,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "bringup-nand"
+version = "0.1.0"
+dependencies = [
+ "atj2157-hal",
+ "embassy-executor",
+ "embassy-sync",
+ "embassy-time",
+ "orpheus-proto",
+ "static_cell",
+ "yoton-bsp",
+]
+
+[[package]]
 name = "bringup-nor"
 version = "0.1.0"
 dependencies = [
