@@ -1329,6 +1329,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "stage2-nand"
+version = "0.1.0"
+dependencies = [
+ "atj2157-hal",
+ "orpheus-proto",
+]
+
+[[package]]
 name = "static_cell"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

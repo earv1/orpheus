@@ -1,0 +1,20 @@
+[package]
+name = "stage2-nand"
+description = "Cappsu parallel-NAND boot stage 2 (loaded to 0x0012_8000): checks ADFU mailbox, LRADC6 stock-hold key, 3-strike counter, then loads resident.bin from Block 2048"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "stage2-nand"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+atj2157-hal = { path = "../../atj2157-hal" }
+orpheus-proto.workspace = true
+
+[lints]
+workspace = true
