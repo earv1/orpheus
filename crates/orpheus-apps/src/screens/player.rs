@@ -1032,11 +1032,13 @@ impl<S: Services + ?Sized> Screen<S> for NowPlayingScreen {
             settings::Choice::S(s) => Some(self.lang.get(*s)),
             _ => None,
         });
+        let classic_title = (self.view == V_STANDARD).then(|| self.lang.get(Str::NowPlaying));
         Wants {
             ticks: true,
             full_screen: self.view == V_BIG_ART,
             strip: StripUse::Content,
             title,
+            classic_title,
             is_player: true,
             menu_key: false,
         }
@@ -1342,5 +1344,22 @@ mod tests {
         // Out of range (a damaged store): the nearest end.
         assert_eq!(seek_step_ms(-1, 0), 2000);
         assert_eq!(seek_step_ms(9, 0), 30_000);
+    }
+    #[test]
+    fn classic_now_playing_header_title() {
+        use super::{NowPlayingScreen, V_STANDARD, V_UP_NEXT};
+        use crate::services::Services;
+        use orpheus_ui::nav::Screen;
+
+        let mut screen = NowPlayingScreen::default();
+        screen.view = V_STANDARD;
+        let w = <NowPlayingScreen as Screen<dyn Services>>::wants(&screen);
+        assert_eq!(w.title, Some("Standard"));
+        assert_eq!(w.classic_title, Some("Now Playing"));
+
+        screen.view = V_UP_NEXT;
+        let w = <NowPlayingScreen as Screen<dyn Services>>::wants(&screen);
+        assert_eq!(w.title, Some("Up next"));
+        assert_eq!(w.classic_title, None);
     }
 }
