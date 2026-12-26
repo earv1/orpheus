@@ -63,6 +63,8 @@ pub enum Theme {
     /// High contrast, light: black on white, a dark blue accent with white
     /// text; 7:1 or better. Ignores the accent setting.
     ContrastLight,
+    /// Classic silver-blue palette; ignores the accent setting.
+    Classic,
 }
 
 /// Accent variant (Settings → Display → Accent).
@@ -93,8 +95,14 @@ impl Accent {
 }
 
 impl Theme {
-    pub const ALL: [Theme; 5] =
-        [Theme::Dark, Theme::Light, Theme::Amber, Theme::ContrastDark, Theme::ContrastLight];
+    pub const ALL: [Theme; 6] = [
+        Theme::Dark,
+        Theme::Light,
+        Theme::Amber,
+        Theme::ContrastDark,
+        Theme::ContrastLight,
+        Theme::Classic,
+    ];
 
     /// From Settings › Display › Theme's value (anything else: Dark).
     #[must_use]
@@ -104,6 +112,7 @@ impl Theme {
             2 => Theme::Amber,
             3 => Theme::ContrastDark,
             4 => Theme::ContrastLight,
+            5 => Theme::Classic,
             _ => Theme::Dark,
         }
     }
@@ -167,6 +176,16 @@ impl Theme {
                 rgb(255, 255, 255),
                 rgb(120, 0, 0),
                 rgb(0, 88, 0),
+            ]),
+            Theme::Classic => Palette([
+                rgb(236, 240, 244), // Bg: cool silver-white LCD
+                rgb(212, 220, 230), // Surface: brushed silver-blue bar
+                rgb(18, 24, 34),    // Text: deep slate-black
+                rgb(72, 82, 96),    // TextDim: cool slate grey
+                rgb(28, 102, 198),  // Accent: classic selection blue
+                rgb(255, 255, 255), // OnAccent: crisp white
+                rgb(184, 32, 32),   // Warning
+                rgb(20, 120, 64),   // Good: classic battery green
             ]),
         }
     }
