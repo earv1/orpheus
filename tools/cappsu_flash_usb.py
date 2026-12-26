@@ -41,10 +41,10 @@ REQ_INFO = 0x01
 REQ_NAND_FLASH = 0x0E
 
 # REQ_NAND_FLASH sub-operations (wValue).
-OP_BEGIN = 0x0001
-OP_WRITE = 0x0002
-OP_COMMIT = 0x0003
-OP_ABORT = 0x0004
+OP_BEGIN = 0x0000
+OP_WRITE = 0x0001
+OP_COMMIT = 0x0002
+OP_ABORT = 0x0003
 
 # Protocol limits matching orpheus_proto::devchan::nand_flash.
 CHUNK_MAX = 1024
@@ -64,15 +64,15 @@ STATE_NAMES: dict[int, str] = {
 
 ERROR_NAMES: dict[int, str] = {
     0: "none",
-    1: "bad-args",
-    2: "state",
-    3: "sequence",
-    4: "erase-failed",
-    5: "program-failed",
-    6: "read-failed",
-    7: "ecc-error",
-    8: "crc-mismatch",
-    9: "busy",
+    1: "busy",
+    2: "bad-args",
+    3: "state",
+    4: "sequence",
+    5: "erase-failed",
+    6: "program-failed",
+    7: "read-failed",
+    8: "ecc-error",
+    9: "crc-mismatch",
 }
 
 
@@ -395,7 +395,7 @@ class _MockCappsuDevice:
 
         if wValue == OP_COMMIT:
             if self.state != 2 or len(payload) != 8:
-                self.error = 2
+                self.error = 3
                 raise OSError("STALL: bad commit state")
             total, crc = struct.unpack("<II", payload)
             got = compute_crc32(bytes(self.stage_block))
@@ -403,7 +403,7 @@ class _MockCappsuDevice:
                 got ^= 1
             self.last_crc32 = got
             if total != self.total_bytes or crc != self.expected_crc32 or got != crc:
-                self.state, self.error = 5, 8
+                self.state, self.error = 5, 9
                 raise OSError("STALL: crc mismatch")
             self.state, self.error = 4, 0
             # Simulate atomic resident copy Block 2050 -> Block 2048.
